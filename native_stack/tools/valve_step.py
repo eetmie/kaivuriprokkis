@@ -22,7 +22,7 @@ applied_action reads one tick late: the status is built before the tick writes t
     python3 -B tools/valve_step.py analyze results/valve_step_<date>/ticks.csv
 
 A or B, Ctrl+C, a lost pad, a controller fault, IMU trouble, missed ticks, another joint moving
-(--still-rad-s), boom/arm within --limit-deg of a joint limit, or a positioning move that runs away
+(--still-rad-s for 0.15 s), boom/arm within --limit-deg of a joint limit, or a positioning move that runs away
 or times out stops and disarms. Bucket end stops are allowed. Without --start-control, start
 kaivuri-control first; without --live it writes no PWM.
 """
@@ -47,6 +47,7 @@ FIELDS = ("t_s", "tick", "phase", *(f"{n}_{j}" for n in ("cmd", "applied") for j
           *(f"link_{j}_dps" for j in JOINTS), *(f"q_{j}_deg" for j in JOINTS), *(f"v_{j}_dps" for j in JOINTS),
           "imu_sequence", "imu_device_us", "loop_ms")
 POSITION_U, POSITION_TOL_DEG, POSITION_TIMEOUT_S = 0.45, 2.0, 25.0
+STILL_TICKS = 15
 
 
 class Stop(Exception):
@@ -178,6 +179,7 @@ def run(a, control=None, pad=None, bundle=None):
         print(f"Controller: {'LIVE PWM' if st['live_pwm'] else 'dry, no PWM'}. Joints {', '.join(a.joints)}; "
               + ("A arms; A at each joint starts it; B stops." if pad else "Starting."), flush=True)
         phase, last_tick, tick0, tester, u = "wait", None, None, None, np.zeros(3)
+        still_count = np.zeros(3, int)
         while True:
             st = control.status()   # served on the controller's next tick
             began = time.perf_counter()
@@ -208,9 +210,13 @@ def run(a, control=None, pad=None, bundle=None):
                         raise Stop(f"{JOINTS[j]} at {math.degrees(q[j]):.0f} deg, within {a.limit_deg} deg of its limit")
                 active = tester.plan[0][1] if tester.plan else None
                 others = [j for j in range(3) if j != active]
-                if np.abs(v[others]).max() > a.still_rad_s:
-                    j = others[int(np.abs(v[others]).argmax())]
-                    raise Stop(f"{JOINTS[j]} moving at {math.degrees(v[j]):+.1f} deg/s")
+                # sustained only: a hanging bucket swings briefly when the arm stops
+                fast = np.zeros(3, bool)
+                fast[others] = np.abs(v[others]) > a.still_rad_s
+                still_count = np.where(fast, still_count + 1, 0)
+                if still_count.max() >= STILL_TICKS:
+                    j = int(still_count.argmax())
+                    raise Stop(f"{JOINTS[j]} moving at {math.degrees(v[j]):+.1f} deg/s for {STILL_TICKS * 10} ms")
                 u = tester.step(q[:3], v[:3], k / 100, pressed)
                 if u is None:
                     outcome = "finished"
@@ -351,7 +357,7 @@ def main():
     s.add_argument("--moving-from", type=lambda x: [float(v) for v in x.split(",")], default=[0.3, 0.4],
                    help="moving steps start from these openings (flow saturates above ~0.5)")
     s.add_argument("--limit-deg", type=float, default=3, help="stop when boom or arm is this close to a joint limit")
-    s.add_argument("--still-rad-s", type=float, default=0.15, help="stop if a joint not under test turns faster")
+    s.add_argument("--still-rad-s", type=float, default=0.25, help="stop if a joint not under test turns faster for 0.15 s")
     s.add_argument("--bundle", default=str(NATIVE / "ppo_bundles/controller_pivot"), help="joint limits and IMU mounting")
     s.add_argument("--gamepad", default="auto", help="evdev path, 'auto' (first by-id joystick) or 'none'")
     s.add_argument("--out", help="new directory for ticks.csv and settings.json (default: nothing is written)")

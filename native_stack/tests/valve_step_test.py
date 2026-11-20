@@ -24,12 +24,12 @@ SPEED = np.array([0.4, 0.6, 1.0])    # rad/s at full valve
 
 
 class Controller:
-    def __init__(self, drift_joint=None):
+    def __init__(self, drift_joint=None, swing_ticks=10**9):
         self.state, self.ticks, self.armed_for, self.sent = "disarmed", 0, 0, []
         self.q, self.rate = HOME.copy(), np.zeros(3)
         self.cmds, self.applied = [np.zeros(3)], [np.zeros(3)] * 20
         self.spool, self.closed_for = np.zeros(3), np.zeros(3, int)
-        self.drift_joint, self.random = drift_joint, np.random.default_rng(0)
+        self.drift_joint, self.swing_ticks, self.random = drift_joint, swing_ticks, np.random.default_rng(0)
 
     def send(self, op, steps=(), *, flags=0, **_):
         self.sent.append(op)
@@ -55,7 +55,7 @@ class Controller:
             elif all(x != 0 and np.sign(x) == np.sign(rest_window[0]) for x in rest_window):
                 self.spool[j] = rest_window[0]   # open for DEAD_REST ticks before flow
         self.rate += (SPEED * self.spool - self.rate) * 0.3
-        if self.drift_joint is not None and self.ticks > 200:
+        if self.drift_joint is not None and 200 < self.ticks <= 200 + self.swing_ticks:
             self.rate[self.drift_joint] = 0.5
         self.q[:3] += 0.01 * self.rate
         s = BUNDLE.sensors
@@ -73,7 +73,7 @@ class Controller:
 
 def args(**kw):
     base = dict(joints=["bucket", "arm", "boom"], amplitudes=[0.4], repeats=4, on_s=0.4, rest_s=1.0, base_s=0.5,
-                moving_step=0.2, moving_from=[0.4], limit_deg=3, still_rad_s=0.15, bundle="", gamepad="none", out=None,
+                moving_step=0.2, moving_from=[0.4], limit_deg=3, still_rad_s=0.25, bundle="", gamepad="none", out=None,
                 socket="", start_control=False, live=False, build="", profile="", safety="", serial="")
     return SimpleNamespace(**{**base, **kw})
 
@@ -100,4 +100,6 @@ assert {k.split()[0] + " " + k.split()[2] for k in result["by_step"]} == {f"{n} 
 moving = Controller(drift_joint=0)
 assert "boom moving" in valve_step.run(args(), moving, bundle=BUNDLE)["outcome"]
 assert moving.sent[-1] == client.DISARM
+swing = Controller(drift_joint=2, swing_ticks=8)   # a hanging bucket swinging for 80 ms during the arm test
+assert valve_step.run(args(joints=["arm"]), swing, bundle=BUNDLE)["outcome"] == "finished"
 print("valve_step ok")

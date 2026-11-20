@@ -2,7 +2,8 @@
 
 `run` holds boom and arm valves at zero and steps the bucket valve: rest, +u for --on-s, rest, -u, ...
 for every amplitude and --repeats times per direction. It logs each 100 Hz controller tick (command
-sent, applied_action, the bucket link gyro, imu_age_s, imu_sequence). The bucket link gyro is the
+sent, applied_action, the bucket link gyro, imu_sequence and imu_device_us, the IMU reader's clock;
+imu_age_s is ~0 by construction: the parser stamps samples with the reading tick). The bucket link gyro is the
 bucket IMU's own rate, which with boom and arm still is the joint rate without the chain difference.
 `analyze` reads a ticks.csv (from `run` or from a simulator writing the same columns) and reports,
 per amplitude and direction, the delay from the command tick to the applied_action change and to
@@ -33,7 +34,7 @@ from vla_operator import BTN_A, BTN_B, Pad, find_pad
 
 NATIVE = Path(__file__).resolve().parents[1]
 FIELDS = ("t_s", "tick", "cmd_bucket", "applied_bucket", "rate_bucket_dps", "rate_boom_dps", "rate_arm_dps",
-          "angle_bucket_deg", "imu_age_ms", "imu_sequence", "loop_ms")
+          "angle_bucket_deg", "imu_age_ms", "imu_sequence", "imu_device_us", "loop_ms")
 
 
 class Stop(Exception):
@@ -120,7 +121,7 @@ def run(a, control=None, pad=None):
                              flags=client.DEADMAN | client.PUMP | (client.ARM if phase == "arming" else 0))
             if phase == "run":
                 rows.append((k / 100, st["ticks"], u, st["applied_action"][3], gyro[3], rates[0], rates[1], angle,
-                             st.get("imu_age_s", -1) * 1e3, st.get("imu_sequence", -1),
+                             st.get("imu_age_s", -1) * 1e3, st.get("imu_sequence", -1), st.get("imu_device_us", -1),
                              (time.perf_counter() - began) * 1e3))
     except Stop as stop:
         outcome = str(stop)

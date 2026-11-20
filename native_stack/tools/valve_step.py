@@ -53,13 +53,13 @@ class Stop(Exception):
     pass
 
 
-def events(amplitudes, repeats, on_s, rest_s, base_s, moving_step, dt=0.01):
+def events(amplitudes, repeats, on_s, rest_s, base_s, moving_step, moving_from, dt=0.01):
     """Unsigned valve profiles [ticks], 2 * repeats per amplitude: (rest steps, moving steps)."""
     on, rest, base = round(on_s / dt), round(rest_s / dt), round(base_s / dt)
     # amplitudes interleaved, so the moving sweeps give every amplitude both directions
     rests = [[u] * on + [0.0] * rest for _ in range(2 * repeats) for u in amplitudes]
     movings = [[u] * base + [u + moving_step] * on + [0.0] * rest
-               for _ in range(2 * repeats) for u in amplitudes if u + moving_step <= 0.8]
+               for _ in range(2 * repeats) for u in moving_from]
     return rests, movings
 
 
@@ -78,7 +78,7 @@ class Tester:
         self.plan = []   # ("position", j, target) | ("wait", j, None) | ("test", j, (kind, profiles))
         for name in a.joints:
             j = JOINTS.index(name)
-            rests, movings = events(a.amplitudes, a.repeats, a.on_s, a.rest_s, a.base_s, a.moving_step)
+            rests, movings = events(a.amplitudes, a.repeats, a.on_s, a.rest_s, a.base_s, a.moving_step, a.moving_from)
             self.plan += [("position", k, park[k]) for k in range(3) if k != j]
             self.plan += [("wait", j, None), ("test", j, ("rest", rests))]
             if movings:
@@ -348,6 +348,8 @@ def main():
     s.add_argument("--rest-s", type=float, default=1.5, help="zero-valve time between steps [s]")
     s.add_argument("--base-s", type=float, default=0.5, help="moving steps: open time before the step [s]")
     s.add_argument("--moving-step", type=float, default=0.2, help="moving steps: valve increase")
+    s.add_argument("--moving-from", type=lambda x: [float(v) for v in x.split(",")], default=[0.3, 0.4],
+                   help="moving steps start from these openings (flow saturates above ~0.5)")
     s.add_argument("--limit-deg", type=float, default=3, help="stop when boom or arm is this close to a joint limit")
     s.add_argument("--still-rad-s", type=float, default=0.15, help="stop if a joint not under test turns faster")
     s.add_argument("--bundle", default=str(NATIVE / "ppo_bundles/controller_pivot"), help="joint limits and IMU mounting")
@@ -365,9 +367,10 @@ def main():
         return analyze(a)
     if not (a.joints and all(j in JOINTS for j in a.joints) and a.amplitudes
             and all(0 < x <= 0.8 for x in a.amplitudes) and 1 <= a.repeats <= 30 and 0.1 <= a.on_s <= 1.5
-            and 0.5 <= a.rest_s <= 5 and 0.3 <= a.base_s <= 2 and 0 < a.moving_step <= 0.4):
+            and 0.5 <= a.rest_s <= 5 and 0.3 <= a.base_s <= 2 and 0 < a.moving_step <= 0.4
+            and all(0 < x and x + a.moving_step <= 0.8 for x in a.moving_from)):
         parser.error("bounds: joints from boom,arm,bucket; amplitudes in (0, 0.8]; 1..30 repeats; on 0.1..1.5 s; "
-                     "rest 0.5..5 s; base 0.3..2 s; moving step (0, 0.4]")
+                     "rest 0.5..5 s; base 0.3..2 s; moving step (0, 0.4]; moving from + step <= 0.8")
     raise SystemExit(0 if run(a)["outcome"] in ("finished", "stopped by the operator") else 1)
 
 

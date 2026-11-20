@@ -73,7 +73,7 @@ class Controller:
 
 def args(**kw):
     base = dict(joints=["bucket", "arm", "boom"], amplitudes=[0.4], repeats=4, on_s=0.4, rest_s=1.0, base_s=0.5,
-                moving_step=0.2, limit_deg=3, still_rad_s=0.15, bundle="", gamepad="none", out=None,
+                moving_step=0.2, moving_from=[0.4], limit_deg=3, still_rad_s=0.15, bundle="", gamepad="none", out=None,
                 socket="", start_control=False, live=False, build="", profile="", safety="", serial="")
     return SimpleNamespace(**{**base, **kw})
 

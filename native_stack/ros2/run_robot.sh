@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The robot stack with its ROS side: kaivuri-control and kaivuri-camera (native), then robot.launch.py.
+#   native_stack/ros2/run_robot.sh [--live-pwm] [launch args, e.g. gamepad:=auto camera_hz:=30]
+# PWM stays dry unless --live-pwm. Capture settings come from config/heightmap_pipeline.json as in record_native.py.
+# Needs /opt/ros/jazzy and the colcon workspace (KAIVURI_ROS_WS, default ~/kp-ros-ws: FastDEM + depth_to_cloud).
+# ROS stays on this board unless ROS_AUTOMATIC_DISCOVERY_RANGE is set: depth and clouds would flood the network.
+set -eo pipefail
+NATIVE="$(cd "$(dirname "$0")/.." && pwd)"
+PWM=(); [ "$1" = --live-pwm ] && { PWM=(--live-pwm); shift; }
+source /opt/ros/jazzy/setup.bash
+source "${KAIVURI_ROS_WS:-$HOME/kp-ros-ws}/install/setup.bash"
+export ROS_AUTOMATIC_DISCOVERY_RANGE=${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}
+RT=${KAIVURI_RUNTIME:-/tmp/kvr-ros}
+ARM=233522073919 CAB=141722076647  # camera 1: wrist (mounted upside down), camera 2: cabin; as record_native.py
+read -r SHIFT_ARM SHIFT_CAB UNITS CLAMP < <(python3 -c "import json,sys; c=json.load(open(sys.argv[1]))['capture']; \
+print(c['arm_disparity_shift'], c['cabin_disparity_shift'], c['depth_units_um'], c['depth_clamp_mm'])" \
+  "$NATIVE/config/heightmap_pipeline.json")
+rm -rf "$RT"; mkdir -p "$RT"
+# ros2 launch stops its nodes on SIGINT (on SIGTERM they can be left running); the natives stop on SIGTERM.
+LAUNCH=
+trap '[ -n "$LAUNCH" ] && kill -INT $LAUNCH 2>/dev/null; wait $LAUNCH 2>/dev/null; kill $(jobs -p) 2>/dev/null; wait' EXIT
+trap 'exit 130' INT TERM
+"$NATIVE/build/kaivuri-control" --profile "$NATIVE/../configuration_files/profiles/jetson" \
+  --safety "$NATIVE/config/safety.yaml" --socket "$RT/control.sock" --control-hz "${CONTROL_HZ:-100}" \
+  --serial /dev/ttyACM0 "${PWM[@]}" &
+"$NATIVE/build/kaivuri-camera" --camera $ARM:2 --camera $CAB:1 --output-dir "$RT/cameras" --fps 30 \
+  --width 640 --height 480 --rotate-180 $ARM --depth $ARM --disparity-shift $ARM:$SHIFT_ARM \
+  --depth $CAB --disparity-shift $CAB:$SHIFT_CAB --depth-units-um "$UNITS" --depth-clamp-mm "$CLAMP" &
+for _ in $(seq 150); do
+  [ -S "$RT/control.sock" ] && [ -e "$RT/cameras/$ARM-depth.frame" ] && [ -e "$RT/cameras/$CAB-depth.frame" ] && break
+  sleep .1
+done
+[ -S "$RT/control.sock" ] || { echo "kaivuri-control did not start" >&2; exit 1; }
+sleep 1  # USB streams start one after another; let exposure settle as record_native.py does
+ros2 launch "$NATIVE/ros2/robot.launch.py" runtime:="$RT" "$@" &
+LAUNCH=$!
+wait -n
+echo "a robot stack process exited; stopping the rest" >&2
+exit 1

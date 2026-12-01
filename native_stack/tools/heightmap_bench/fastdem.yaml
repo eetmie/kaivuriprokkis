@@ -1,16 +1,16 @@
-# FastDEM for the lab-scale excavator (sim and real). Started by mapping.launch.py.
+# FastDEM for the lab-scale excavator. The robot's ROS node (native_stack/ros2/robot.launch.py) reads all of it;
+# fastdem_replay (offline/native) reads the mapping sections and sets its own filters (the same values).
 # Copied from FastDEM ros2/config/local_mapping.yaml; changed values are marked "excavator".
 topics:
-  input_scans: ["/excavator/cameras/cabin/points"]  # excavator: self-filtered by depth_to_cloud
+  input_scans: ["/excavator/cameras/cabin/points", "/excavator/cameras/arm/points"]  # excavator: self-filtered by depth_to_cloud
   publish_rate: 5.0         # [Hz] excavator: input is throttled to 5 Hz by depth_to_cloud
   post_process_rate: 0.0    # [Hz] excavator: service-only until post-processing is validated
 
 tf:
-  # excavator: FastDEM caches sensor->base_frame once as a static extrinsic, so base_frame must be the camera's
-  # parent link. The swing then comes in through the per-scan pose (world->upper_carriage at the scan stamp).
-  # The map itself stays world-aligned and is centred on the swing axis. shortcut: the arm camera (on tilt_boom)
-  # needs a per-stamp extrinsic in FastDEM's tf_bridge.hpp before it can feed the map.
-  base_frame: "upper_carriage"
+  # excavator: base = world, so each scan's camera pose is looked up at its stamp (the arm camera moves) and the
+  # point filter below works in the level ground frame (z = height above the ground reference), as fastdem_replay's.
+  # world is the native level base (robot) / the URDF world (sim): ground origin on the slew axis, z up.
+  base_frame: "world"
   map_frame: "world"  # excavator: fixed base, no odometry
   max_wait_time: 0.1   # [sec]
   max_stale_time: 0.1  # [sec]
@@ -21,9 +21,9 @@ map:
   resolution: 0.01  # [m/cell] excavator: 160 x 160 cells
 
 point_filter:
-  z_min: -0.35      # [m] excavator: ground is ~-0.08 in upper_carriage, plus digging
-  z_max: 0.3        # [m]
-  range_min: 0.1    # [m]
+  z_min: -0.30      # [m] excavator: around the ground reference (fastdem_replay: +-0.30)
+  z_max: 0.30       # [m]
+  range_min: 0.1    # [m] from the base (world) origin, not the sensor: FastDEM crops after the transform
   range_max: 0.9    # [m]
 
 logger:

@@ -38,7 +38,7 @@ from geometry_msgs.msg import TransformStamped
 from sensor_msgs.msg import CameraInfo, Image, JointState
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool, Float32MultiArray, MultiArrayDimension, String
-from tf2_ros import StaticTransformBroadcaster
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 TOOLS = Path(__file__).resolve().parents[1] / 'tools'
 sys.path.insert(0, str(TOOLS))
@@ -73,6 +73,27 @@ def matrix_quat(R):
     y = math.copysign(math.sqrt(max(0., 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0])
     z = math.copysign(math.sqrt(max(0., 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
     return x, y, z, w
+
+
+def quat_matrix(w, x, y, z):
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def chassis_transform(status, track_pivot_m):
+    """(t, (x, y, z, w)) of URDF lower_carriage in world (the native level base: ground origin, z up) from the
+    controller's measured chassis tilt, or None without valid FK. As heightmap_bench mapper.pose_at: the machine
+    tips about the track end on the low side, track_pivot_m ahead of or behind the slew axis."""
+    tilt, joints = status.get('cabin_tilt_quat_wxyz'), status.get('fk_joint_xyz_m')
+    if not status.get('fk_valid') or tilt is None or joints is None:
+        return None
+    w, x, y, z = tilt
+    R = quat_matrix(w, x, y, z)
+    end = -track_pivot_m if R[2, 0] > 0 else track_pivot_m
+    # fk_joint_xyz_m[0] is the slew origin (ground origin tipped by the tilt); lower_carriage sits CABIN_SHIFT below it.
+    t = np.asarray(joints[0], float) - R @ CABIN_SHIFT + end * (np.array([1., 0, 0]) - R[:, 0])
+    return t, (x, y, z, w)
 
 
 def camera_transforms(calibration, profile):
@@ -112,7 +133,9 @@ class Live:
                 i, turned = c['depth_intrinsics'], cam.get('rotation_deg') == 180
                 # The camera frame is turned with the published pixels (camera_transforms), so is the principal point.
                 ppx, ppy = (i['width'] - 1 - i['ppx'], i['height'] - 1 - i['ppy']) if turned else (i['ppx'], i['ppy'])
-                self.depths[name] = (FrameReader(path, a.library, i['width'] * i['height'] * 2, .5), turned,
+                # kaivuri-camera --rotate-180 turns depth as well as IR: turn the pixels only if the store differs.
+                rotate = turned != (c.get('rotation_deg', 0) == 180)
+                self.depths[name] = (FrameReader(path, a.library, i['width'] * i['height'] * 2, .5), rotate,
                                      c['depth_scale_m'] * 1e3, (i['fx'], i['fy'], ppx, ppy))
 
     def status(self):
@@ -131,14 +154,14 @@ class Live:
 
     def depth(self, name):
         """(age s, depth mm uint16 [h, w]) of the newest depth frame, or None."""
-        reader, turned, mm, _ = self.depths[name]
+        reader, rotate, mm, _ = self.depths[name]
         got = reader.read()
         if got is None:
             return None
         m, pixels = got
         z = np.frombuffer(pixels, '<u2').reshape(m.height, m.width)
         z = z if mm == 1 else np.minimum(np.rint(z * mm), 65535).astype('<u2')  # finer camera units: ROS depth is mm
-        return (time.monotonic_ns() - m.host_monotonic_ns) * 1e-9, np.rot90(z, 2) if turned else z
+        return (time.monotonic_ns() - m.host_monotonic_ns) * 1e-9, np.rot90(z, 2) if rotate else z
 
 
 class Replay:
@@ -210,6 +233,11 @@ class Bridge(Node):
         if self.pub_depth:
             self.create_timer(1 / a.depth_hz, self.poll_depth)
         self.create_timer(1., lambda: self.pub_info.publish(String(data=self.info)))
+        # world -> lower_carriage with the measured tilt; the robot's URDF leaves out its fixed world joint.
+        self.chassis = TransformBroadcaster(self)
+        # shortcut: the calibration's track pivot always applies; mapper.py drops it when the control profile
+        # sets tilt_pivot_dist (the FK then carries it). Read that profile here once such a profile exists.
+        self.track_pivot = json.loads(Path(a.calibration).read_text()).get('track_pivot_m', 0.) if a.calibration else 0.
         if a.calibration:
             self.static = StaticTransformBroadcaster(self)
             msgs = []
@@ -280,6 +308,13 @@ class Bridge(Node):
         q[0] = math.remainder(q[0], 2 * math.pi)
         js = JointState(); js.header.stamp = stamp; js.name = list(URDF_JOINTS)
         js.position = (q + URDF_OFFSET).tolist(); self.pub_joints.publish(js)
+        chassis = chassis_transform(s, self.track_pivot)
+        if chassis is not None:
+            m = TransformStamped(); m.header.stamp = stamp
+            m.header.frame_id, m.child_frame_id = 'world', 'lower_carriage'
+            m.transform.translation.x, m.transform.translation.y, m.transform.translation.z = map(float, chassis[0])
+            m.transform.rotation.x, m.transform.rotation.y, m.transform.rotation.z, m.transform.rotation.w = map(float, chassis[1])
+            self.chassis.sendTransform(m)
         v = 2 * (self.sign * q - self.lo) / (self.hi - self.lo) - 1
         problem = ('controller ' + s.get('reason', '') if s.get('state') == 'fault' else
                    'IMU unhealthy' if not s.get('imu_healthy') else 'FK invalid' if not s.get('fk_valid') else

@@ -25,7 +25,8 @@ from native_sessions import check_resume
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECT = SOURCE.parent
-CAM1, CAM2 = '233522073919', '141722076647'  # camera 1: wrist (mounted upside down), camera 2: cabin
+from machine_profile import camera
+CAM1, CAM2 = camera('arm')[0], camera('cabin')[0]  # camera 1: wrist (mounted upside down), camera 2: cabin
 
 
 def wait_for(path, process, timeout=15):

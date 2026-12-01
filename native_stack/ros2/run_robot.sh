@@ -2,9 +2,10 @@
 # The robot stack with its ROS side: kaivuri-control and kaivuri-camera (native), then robot.launch.py.
 #   native_stack/ros2/run_robot.sh [--live-pwm] [--net] [launch args, e.g. gamepad:=auto camera_hz:=30]
 # PWM stays dry unless --live-pwm. Capture settings come from config/heightmap_pipeline.json as in record_native.py.
-# Needs /opt/ros/jazzy and the colcon workspace (KAIVURI_ROS_WS, default ~/kp-ros-ws: FastDEM + depth_to_cloud).
-# The stack runs board-only on KAIVURI_LOCAL_DOMAIN (77): depth and clouds would fill the network. --net adds a
-# domain_bridge that republishes only net_bridge.yaml's topics (heightmaps, state, TF) to ROS_DOMAIN_ID (42);
+# Cameras, ROS domains and rates come from the machine profile (KAIVURI_PROFILE, default
+# configuration_files/profiles/jetson/profile.yaml). Needs /opt/ros/jazzy and the colcon workspace (KAIVURI_ROS_WS,
+# default ~/kp-ros-ws). The stack runs board-only on ros.local_domain: depth and clouds would fill the network. --net
+# adds a domain_bridge that republishes only net_bridge.yaml's topics (heightmaps, state, TF) to ros.network_domain;
 # DDS sends a topic over the network only while something there subscribes to it.
 set -eo pipefail
 NATIVE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,11 +15,15 @@ while [ "$1" = --live-pwm ] || [ "$1" = --net ]; do
 done
 source /opt/ros/jazzy/setup.bash
 source "${KAIVURI_ROS_WS:-$HOME/kp-ros-ws}/install/setup.bash"
-NET_DOMAIN=${ROS_DOMAIN_ID:-42}
-export ROS_DOMAIN_ID=${KAIVURI_LOCAL_DOMAIN:-77} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-[ "$NET_DOMAIN" != "$ROS_DOMAIN_ID" ] || { echo "network and board domains must differ" >&2; exit 1; }
+PROFILE=${KAIVURI_PROFILE:-$NATIVE/../configuration_files/profiles/jetson}
+read -r ARM ARM_IR CAB CAB_IR LOCAL_DOMAIN NET_DOMAIN CONTROL_HZ STATE_HZ CAMERA_HZ MAP_HZ < <(python3 -c "
+import sys, yaml; p = yaml.safe_load(open(sys.argv[1] + '/profile.yaml')); c, r = p['cameras'], p['ros']
+assert c['arm']['rotate_180'] and not c['cabin']['rotate_180'], 'run_robot.sh turns the arm camera only'
+print(c['arm']['serial'], c['arm']['ir_index'], c['cabin']['serial'], c['cabin']['ir_index'], r['local_domain'],
+      r['network_domain'], r['control_hz'], r['state_hz'], r['camera_hz'], r['map_hz'])" "$PROFILE")
+export ROS_DOMAIN_ID=$LOCAL_DOMAIN ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+[ -z "$NET" ] || [ "$NET_DOMAIN" != "$LOCAL_DOMAIN" ] || { echo "--net: the profile's ros domains must differ" >&2; exit 1; }
 RT=${KAIVURI_RUNTIME:-/tmp/kvr-ros}
-ARM=233522073919 CAB=141722076647  # camera 1: wrist (mounted upside down), camera 2: cabin; as record_native.py
 read -r SHIFT_ARM SHIFT_CAB UNITS CLAMP < <(python3 -c "import json,sys; c=json.load(open(sys.argv[1]))['capture']; \
 print(c['arm_disparity_shift'], c['cabin_disparity_shift'], c['depth_units_um'], c['depth_clamp_mm'])" \
   "$NATIVE/config/heightmap_pipeline.json")
@@ -39,10 +44,10 @@ stop() {
 trap stop EXIT
 trap 'exit 130' INT TERM
 "$NATIVE/build/kaivuri-control" --profile "$NATIVE/../configuration_files/profiles/jetson" \
-  --safety "$NATIVE/config/safety.yaml" --socket "$RT/control.sock" --control-hz "${CONTROL_HZ:-100}" \
+  --safety "$NATIVE/config/safety.yaml" --socket "$RT/control.sock" --control-hz "$CONTROL_HZ" \
   --serial /dev/ttyACM0 "${PWM[@]}" &
 PIDS+=($!)
-"$NATIVE/build/kaivuri-camera" --camera $ARM:2 --camera $CAB:1 --output-dir "$RT/cameras" --fps 30 \
+"$NATIVE/build/kaivuri-camera" --camera $ARM:$ARM_IR --camera $CAB:$CAB_IR --output-dir "$RT/cameras" --fps 30 \
   --width 640 --height 480 --rotate-180 $ARM --depth $ARM --disparity-shift $ARM:$SHIFT_ARM \
   --depth $CAB --disparity-shift $CAB:$SHIFT_CAB --depth-units-um "$UNITS" --depth-clamp-mm "$CLAMP" &
 PIDS+=($!)
@@ -52,7 +57,8 @@ for _ in $(seq 150); do
 done
 [ -S "$RT/control.sock" ] || { echo "kaivuri-control did not start" >&2; exit 1; }
 sleep 1  # USB streams start one after another; let exposure settle as record_native.py does
-ros2 launch "$NATIVE/ros2/robot.launch.py" runtime:="$RT" "$@" &
+ros2 launch "$NATIVE/ros2/robot.launch.py" runtime:="$RT" state_hz:="$STATE_HZ" camera_hz:="$CAMERA_HZ" \
+  map_hz:="$MAP_HZ" "$@" &
 LAUNCH=$!
 if [ -n "$NET" ]; then  # the bridge alone discovers over the network; it joins both domains
   ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET /opt/ros/jazzy/lib/domain_bridge/domain_bridge --from "$ROS_DOMAIN_ID" \

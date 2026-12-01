@@ -1,5 +1,5 @@
-# domain_bridge whitelist: what leaves the board with run_robot.sh --net. The stack runs board-only on
-# KAIVURI_LOCAL_DOMAIN; only these topics are republished to the network domain (ROS_DOMAIN_ID, default 42).
+# domain_bridge whitelist: what leaves the board with run_robot.sh --net. The stack runs board-only on the profile's
+# ros.local_domain; only these topics are republished to ros.network_domain (the domains here are overridden).
 # Heightmaps, state and TF only: clouds, raw depth and 30 fps IR stay on the board (they fill the network).
 # For a demo that needs more, add the topic here, e.g. an IR stream:
 #   excavator/cameras/cabin/image_raw: {type: sensor_msgs/msg/Image}

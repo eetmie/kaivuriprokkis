@@ -4,3 +4,19 @@ servo_config_file: servo_config.yaml
 control_config_file: control_config.yaml
 enable_imu: true
 enable_adc: false
+
+# RealSense D435i on this machine. ir_index 1 = left imager, 2 = right. The arm camera is mounted upside down;
+# rotate_180 turns its IR and depth in kaivuri-camera (datasets and policies were recorded that way).
+cameras:
+  arm: {serial: "233522073919", ir_index: 2, rotate_180: true}    # recorder camera 1 (cam1)
+  cabin: {serial: "141722076647", ir_index: 1, rotate_180: false}  # recorder camera 2 (cam2)
+
+# The ROS side (native_stack/ros2/run_robot.sh). The stack runs board-only on local_domain; run_robot.sh --net
+# bridges ros2/net_bridge.yaml's topics to network_domain.
+ros:
+  local_domain: 77
+  network_domain: 42
+  control_hz: 100
+  state_hz: 100   # /joint_states and the chassis TF from the bridge
+  camera_hz: 30   # IR images
+  map_hz: 5       # depth -> height maps

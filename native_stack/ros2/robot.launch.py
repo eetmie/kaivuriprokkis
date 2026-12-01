@@ -1,17 +1,20 @@
-"""The robot's ROS side in one launch: bridge, robot_state_publisher and the height map (depth_to_cloud -> FastDEM ->
-heightmap_image). kaivuri-control and kaivuri-camera run first, natively (run_robot.sh starts all of it).
+"""The robot's ROS side in one launch: bridge, robot_state_publisher and the height maps (depth_to_cloud ->
+excavator_maps, the map fastdem_replay makes offline). kaivuri-control and kaivuri-camera run first, natively
+(run_robot.sh starts all of it).
 
   ros2 launch native_stack/ros2/robot.launch.py runtime:=/tmp/kvr-ros [scratchpad:=~/sim-scratchpad-main]
 
-The mapping nodes and the URDF come from a sim-scratchpad checkout (its ros2/ and assets/urdf), built with
-FastDEM in a colcon workspace; the same nodes run in the sim. The URDF's fixed world joint is left out: the bridge
-publishes world -> lower_carriage with the measured chassis tilt. world is the native level base frame (ground
+depth_to_cloud and the URDF come from a sim-scratchpad checkout (its ros2/ and assets/urdf); excavator_maps is
+native_stack/ros2/excavator_maps. Both build with FastDEM in a colcon workspace. The URDF's fixed world joint is
+left out: the bridge publishes world -> lower_carriage with the measured chassis tilt. world is the native level base frame (ground
 origin, z up), so map heights are above the ground reference.
 """
 
 import importlib.util
+import json
 import os
 import re
+import subprocess
 import sys
 
 from launch import LaunchDescription
@@ -38,6 +41,9 @@ def nodes(context):
     if "world_fixed" in urdf:
         raise RuntimeError("could not drop the URDF's world joint")
     wall = {"use_sim_time": False}
+    projection = json.loads(open(os.path.join(NATIVE, "config", "heightmap_pipeline.json")).read())["projection"]
+    revision = subprocess.run(["git", "-C", NATIVE, "describe", "--always", "--dirty"], capture_output=True,
+                              text=True).stdout.strip() or "unknown"
     return [
         ExecuteProcess(
             cmd=["python3", "-B", os.path.join(HERE, "kaivuri_bridge.py"), "live",
@@ -48,12 +54,18 @@ def nodes(context):
             name="kaivuri_bridge", output="screen"),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[{"robot_description": urdf}, wall]),
+        # Stride 4 and the arm rules as the native mapper (config/heightmap_pipeline.json), so the maps match it.
+        # The bridge sets the map rate (newest depth frame per tick, as the native logger); depth_to_cloud's own cap
+        # sits above it, or ticks 167 ms apart on the 30 fps grid would be dropped.
         Node(package="excavator_depth_to_cloud", executable="depth_to_cloud", name="depth_to_cloud",
-             parameters=[mapping.depth_to_cloud_params(calibration), {"max_rate_hz": float(arg("map_hz"))}, wall],
+             parameters=[mapping.depth_to_cloud_params(calibration),
+                         {"max_rate_hz": 2 * float(arg("map_hz")), "stride": projection["stride"]}, wall],
              output="screen"),
-        Node(package="fastdem_ros2", executable="fastdem_node", name="fastdem",
-             parameters=[{"config_file": os.path.join(HEIGHTMAP_BENCH, "fastdem.yaml")}, wall], output="screen"),
-        Node(executable=os.path.join(ros2_dir, "heightmap_image.py"), name="heightmap_image", parameters=[wall],
+        Node(package="excavator_maps", executable="excavator_maps", name="excavator_maps",
+             parameters=[{"fastdem_config": os.path.join(HEIGHTMAP_BENCH, "fastdem.yaml"),
+                          "arm_min_view_deg": float(projection["arm_min_view_deg"]),
+                          "arm_min_forward_m": float(projection["arm_min_forward_m"]),
+                          "robot_revision": revision}, wall],
              output="screen"),
     ]
 

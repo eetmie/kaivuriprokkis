@@ -5,7 +5,9 @@ This exporter reads committed native episodes, including resumed recording runs,
 Build the adapter on any machine (x86 or Jetson; needs cmake, g++, Eigen3, yaml-cpp, spdlog, fmt).
 `build_fastdem.sh` clones FastDEM at the commit the robot runs (`5cd3e25`), applies
 `fastdem-core.patch` (pinned nanoGrid, scan-time map stamps, no stray `(0,0,0)` raster points;
-the core part of sim-scratchpad's `ros2/fastdem.patch`) and writes `fastdem_replay` next to it:
+the core part of sim-scratchpad's `ros2/fastdem.patch`) and writes `fastdem_replay` next to it. The adapter runs
+`excavator_map.hpp`, the map the robot's ROS node (`native_stack/ros2/excavator_maps`) makes live; builds that copy
+`fastdem_replay.cpp` elsewhere need that header beside it:
 
 ```bash
 native_stack/tools/heightmap_bench/build_fastdem.sh

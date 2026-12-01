@@ -80,7 +80,7 @@ Tailscale link could not carry (state fell to 2.6 Hz); with `--camera-hz 0.5` st
 
 `run_robot.sh` starts `kaivuri-control` (dry unless `--live-pwm`) and `kaivuri-camera` (both cameras, 30 fps IR and
 depth, capture settings from `config/heightmap_pipeline.json`), then `robot.launch.py`: this bridge (100 Hz state,
-30 Hz IR, 5 Hz depth), `robot_state_publisher`, `depth_to_cloud` -> FastDEM -> `heightmap_image`. The stack runs
+30 Hz IR, 5 Hz depth), `robot_state_publisher`, `depth_to_cloud` -> `excavator_maps`. The stack runs
 board-only (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, domain `KAIVURI_LOCAL_DOMAIN`, 77): depth and clouds would
 fill the network. `--net` adds a `domain_bridge` (`sudo apt install ros-jazzy-domain-bridge`) that republishes only
 `net_bridge.yaml`'s topics (heightmaps, state, TF) to `ROS_DOMAIN_ID` (42); viewers join that domain, and DDS sends a
@@ -94,38 +94,43 @@ git -C ~/sim-scratchpad-main sparse-checkout set ros2 assets/urdf config/heightm
 mkdir -p ~/kp-ros-ws/src && cd ~/kp-ros-ws/src
 git clone https://github.com/eetmie/FastDEM.git && git -C FastDEM checkout 9958658722cf93487902c33dcc8d0c96f985c935
 git clone https://github.com/ANYbotics/grid_map.git && git -C grid_map checkout d9614992e36c66d3fe67d9125ca105a0a47676fe
-ln -s ~/sim-scratchpad-main/ros2/depth_to_cloud_cpp .
-cd .. && colcon build --packages-up-to fastdem_ros2 excavator_depth_to_cloud --cmake-args -DCMAKE_BUILD_TYPE=Release
+ln -s ~/sim-scratchpad-main/ros2/depth_to_cloud_cpp . && ln -s ~/kp-ros/native_stack/ros2/excavator_maps .
+cd .. && colcon build --packages-up-to excavator_maps excavator_depth_to_cloud --cmake-args -DCMAKE_BUILD_TYPE=Release
 native_stack/ros2/run_robot.sh
 ```
 
+`excavator_maps` publishes the sim's map contract (sim-scratchpad `ros2/LATEST.md`): `/excavator/heightmap` (+`/image`,
+64 x 64 front, cabin yaw), `/fastdem/mapping/{height,image,age}` (160 x 160 surround), `/fastdem/mapping/cloud` (RViz,
+on subscription), latched `/excavator/maps/metadata`, TF `world -> excavator_{front,surround}_map` and
+`/fastdem/reset_map`. The map itself is `tools/heightmap_bench/excavator_map.hpp`, which `fastdem_replay` (offline
+replay, the native logger, the sim's robot backend) also runs: one implementation, so live and replayed maps match.
+Moving `mapper.update` into it changed no output (complete export episode 0, 150 frames, both modes: front,
+surround and age bit-identical). One map per cabin scan, with the arm scan within 100 ms (cabin first, the arm only
+fills cells the cabin did not see, as before).
+
 Frames: `world` is the native level base (ground origin on the slew axis, z up). The bridge publishes
 `world -> lower_carriage` from the controller's measured chassis tilt, about the track end as `mapper.py` does
-(`tests/ros_bridge_chassis_test.py`), so the robot's URDF drops its fixed world joint. FastDEM uses `world` as its
-base too (`tools/heightmap_bench/fastdem.yaml`): each camera's pose comes from TF at the scan stamp, and the
-+-0.30 m height and 0.1-0.9 m range filters work about the slew axis, as `fastdem_replay`'s.
+(`tests/ros_bridge_chassis_test.py`), so the robot's URDF drops its fixed world joint.
 
-Checked on pikkumasi2tb against the native logger's pipeline on the same live frames (`mapper.py`, robot static,
-hydraulics unpowered): self-filtered points per camera within 0.3 mm (cabin) and 0.2 mm (arm) p50, 1.8 / 0.4 mm
-p90; the fused 160 x 160 surround within 1.6 mm p50, 13 mm p90. The difference left is fusion: native adds arm
-points only to cells the cabin camera did not see in that frame, FastDEM's Kalman filter fuses both cameras
-everywhere (the arm reads ~3 mm lower, p10-p90 -13..+10 mm, against the cabin).
+Checked on pikkumasi2tb against the native logger on the same live frames (robot static, hydraulics unpowered):
+self-filtered points per camera within 0.3 mm (cabin) and 0.2 mm (arm) p50; surround 1.0 mm p50, 5 mm p90 (the
+rest is tall-object edges flipping between frames: the two pipelines pick different frames of the 30 fps stream);
+front 0 mm p50, 1 mm p90. Maps at 4.9-5.0 Hz.
 
 Memory and CPU (PSS, % of one core; dry controller at 100 Hz, both cameras with depth):
 
 | | native heightmaps (`record_native.py --depth heightmaps`) | this stack |
 | --- | --- | --- |
 | control + camera | 49 MB, 10 % | 49 MB, 10 % |
-| maps | `log_heightmaps.py` + `fastdem_replay` 93 MB, 23 % | bridge 54, depth_to_cloud 25, FastDEM 46, heightmap_image 49, robot_state_publisher 15, `ros2 launch` 47 MB; 52 % |
-| total | 145 MB, 48 % (with the recorder writing IR) | 284 MB, 62 % |
+| maps | `log_heightmaps.py` + `fastdem_replay` 93 MB, 23 % | bridge 57, depth_to_cloud 23, excavator_maps 20, robot_state_publisher 15, `ros2 launch` 49 MB; 32 % |
+| total | 145 MB, 48 % (with the recorder writing IR) | 213 MB, 42 % |
 
 ## Not done yet
 
 - Command signs in the profile are not commissioned: check each axis with powered motion at a small magnitude
   first. Slew also needs `kaivuri-control --enable-slew`.
 - Recorded depth in `replay`; compressed images for WiFi viewers.
-- Cabin-first fusion and the native age/front-view outputs in the ROS map; `heightmap_image.py`'s front view is not
-  `mapper.py`'s (max of FastDEM's rasterized scan vs. median of the cabin's points, arm filling).
+- The bridge (Python, 57 MB, 21 %) and the idle `ros2 launch` process (49 MB) are the heavy parts left.
 - The recorded angles pass the profile bounds by ~1-2° at the end stops (sand-depth-001: boom -51°, arm 145.5°,
   bucket -121.3° / +21.7°), so `feedback_healthy` is false 18-28 % of a dig take. Widen the bounds (it changes the
   normalization) or keep them.

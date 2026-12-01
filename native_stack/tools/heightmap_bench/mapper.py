@@ -194,7 +194,7 @@ def cells(xy, xmax, ymax, size, cell):
     return good, indices[:, 0] * size + indices[:, 1]
 
 
-def raster(world, yaw):
+def raster(world, yaw):  # excavator_map.hpp detail::raster makes the maps; kept for sim-scratchpad benchmarks
     xy = world[:, :2] @ sh.rz(yaw)[:2, :2]
     good, indices = cells(xy, .9, .4, FRONT_SIZE, FRONT_CELL)
     idx, z = indices[good], world[good, 2]
@@ -204,16 +204,6 @@ def raster(world, yaw):
     result = np.full(FRONT_SIZE**2, np.nan, dtype=np.float32)
     result[ids] = (z[starts + (counts - 1)//2] + z[starts + counts//2]) / 2
     return result.reshape(FRONT_SIZE, FRONT_SIZE)
-
-
-def arm_fill(cab_world, arm_world):
-    cg, ci = cells(cab_world[:, :2], .8, .8, SURROUND_SIZE, SURROUND_CELL)
-    ag, ai = cells(arm_world[:, :2], .8, .8, SURROUND_SIZE, SURROUND_CELL)
-    seen = np.zeros(SURROUND_SIZE**2, bool)
-    seen[ci[cg]] = True
-    fill = ag.copy()
-    fill[ag] = ~seen[ai[ag]]
-    return fill
 
 
 class FastDEM:
@@ -231,23 +221,26 @@ class FastDEM:
         if self.proc.wait() and kind is None:
             raise RuntimeError(f"FastDEM exited with {self.proc.returncode}")
 
-    def update(self, *inputs):
+    def update(self, scans, yaw, arm_min_view_deg=None, arm_min_forward_m=None):
+        """One map update in excavator_map.hpp (fastdem_replay's protocol): scans are (camera points, 3x4
+        camera->world), cabin first. Returns front (64x64), surround (160x160) in m with NaN unknown, and age."""
+        nan = float("nan")
         stream = self.proc.stdin
-        stream.write(struct.pack("<I", len(inputs)))
-        for points, transform in inputs:
+        stream.write(struct.pack("<I3d", len(scans), yaw, nan if arm_min_view_deg is None else arm_min_view_deg,
+                                 nan if arm_min_forward_m is None else arm_min_forward_m))
+        for points, transform in scans:
             stream.write(struct.pack("<I", len(points)))
             stream.write(np.asarray(transform, dtype="<f8").tobytes())
             stream.write(np.asarray(points, dtype="<f4").tobytes())
         stream.flush()
-        size = SURROUND_SIZE**2
-        output = self.proc.stdout.read(size * 6)
-        if len(output) != size * 6:
+        front, surround = FRONT_SIZE**2, SURROUND_SIZE**2
+        output = self.proc.stdout.read(front * 4 + surround * 6)
+        if len(output) != front * 4 + surround * 6:
             raise RuntimeError("incomplete response from FastDEM")
-        h = np.frombuffer(output, "<f4", size).copy().reshape(ANNULUS.shape)
-        age = np.frombuffer(output, "<u2", size, size * 4).copy().reshape(ANNULUS.shape)
-        h[~ANNULUS] = np.nan
-        age[~np.isfinite(h)] = 65535
-        return h, age
+        f = np.frombuffer(output, "<f4", front).copy().reshape(FRONT_SIZE, FRONT_SIZE)
+        h = np.frombuffer(output, "<f4", surround, front * 4).copy().reshape(ANNULUS.shape)
+        age = np.frombuffer(output, "<u2", surround, front * 4 + surround * 4).copy().reshape(ANNULUS.shape)
+        return f, h, age
 
 
 def render(height):
@@ -257,25 +250,8 @@ def render(height):
     return np.repeat(gray[..., None], 3, axis=-1)
 
 
-def view_deg(transform, yaw):
-    """Optical-axis angle in the cabin plane: 0 = straight down, + forward, - back toward the cabin."""
-    axis = np.asarray(transform)[:, 2]
-    forward = axis[:2] @ sh.rz(yaw)[:2, :2]
-    return float(np.degrees(np.arctan2(forward[0], -axis[2])))
-
-
 def update(engine, scans, yaw, arm_min_view_deg=None, arm_min_forward_m=None):
-    """Integrate one latest-frame observation and return front, surround and age."""
-    pc, wc, tc, _, _ = scans[0]
-    front = raster(wc, yaw)
-    inputs = [(pc, tc)]
-    # Looking back past the limit the arm camera sees the machine and far clutter, not the dig area.
-    if len(scans) == 2 and (arm_min_view_deg is None or view_deg(scans[1][2], yaw) >= arm_min_view_deg):
-        pa, wa, ta, _, _ = scans[1]
-        if arm_min_forward_m is not None:  # nothing nearer than where the cabin camera starts seeing
-            keep = (wa[:, :2] @ sh.rz(yaw)[:2, :2])[:, 0] >= arm_min_forward_m
-            pa, wa = pa[keep], wa[keep]
-        front = np.where(np.isfinite(front), front, raster(wa, yaw))
-        inputs.append((pa[arm_fill(wc, wa)], ta))
-    surround, age = engine.update(*inputs)
-    return front, surround, age
+    """Integrate one latest-frame observation and return front, surround and age. The fusion (front median raster
+    with arm fill, cabin-first arm cells for FastDEM, annulus, age) is excavator_map.hpp, shared with the ROS node."""
+    return engine.update([(points, transform) for points, _, transform, _, _ in scans], yaw,
+                         arm_min_view_deg, arm_min_forward_m)

@@ -2,7 +2,7 @@
 
 19 October 2026. Scope: implementation plan for the next hydraulic actuator
 dataset. Implementation and launch instructions are in
-[MLP_RECORDING.md](MLP_RECORDING.md); measured acceptance is tracked in
+[MLP_RECORDING.md](../MLP_RECORDING.md); measured acceptance is tracked in
 [MLP_VALIDATION.md](MLP_VALIDATION.md).
 
 Build one native collection tool, `kaivuri-mlp-collect`, that works like
@@ -227,8 +227,8 @@ comparisons and model training are not part of this milestone. A later trained
 controller can run as another command source inside this same loop, so it
 drives through the same calibration, PWM writes and logging.
 
-Relevant references: [control protocol](PROTOCOL.md),
-[Python excitation reference](../../reference/data_collection/EXCITATION.md),
-[shared legacy log schema](../../reference/modules/drive_log.py),
-[legacy collector](../../reference/simple_drive.py), and
-[current actuator importer](../../../Isaac-hydraulic-actuator/training/drive_logs.py).
+Relevant references: [control protocol](../PROTOCOL.md),
+[Python excitation reference](../../../reference/data_collection/EXCITATION.md),
+[shared legacy log schema](../../../reference/modules/drive_log.py),
+[legacy collector](../../../reference/simple_drive.py), and
+[current actuator importer](../../../../Isaac-hydraulic-actuator/training/drive_logs.py).

@@ -3,7 +3,7 @@
 Scope: the standalone MLP recorder, shared hardware/gamepad/parser modules,
 waveforms, asynchronous CSV writer and actuator training importer. IK/PID,
 old-model driving, circles and model training are deferred. Commands and data
-semantics are in [MLP_RECORDING.md](MLP_RECORDING.md).
+semantics are in [MLP_RECORDING.md](../MLP_RECORDING.md).
 
 ## Software and data checks
 

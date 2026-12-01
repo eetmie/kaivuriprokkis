@@ -197,7 +197,7 @@ python3 -B native_stack/tools/mlp_bench.py \
 The bench keeps manual commands zero, excitation off and pump at minimum. It
 writes `bench_summary.json`, a one-second resource trace and collector output.
 The data is deliberately unsuitable for training. See
-[MLP_VALIDATION.md](MLP_VALIDATION.md) for measured results and remaining physical
+[MLP_VALIDATION.md](archive/MLP_VALIDATION.md) for measured results and remaining physical
 checks. PID/IK control has its own executable and sidecars, described in
 [separate PID collection](PID_COLLECTION.md); it is not added to this manual
 collector's control flow. The offline prototype and full-reach design remain in

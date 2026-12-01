@@ -126,4 +126,12 @@ Memory and CPU (PSS, % of one core; dry controller at 100 Hz, both cameras with 
 - The recorded angles pass the profile bounds by ~1-2° at the end stops (sand-depth-001: boom -51°, arm 145.5°,
   bucket -121.3° / +21.7°), so `feedback_healthy` is false 18-28 % of a dig take. Widen the bounds (it changes the
   normalization) or keep them.
+- Map latency during slew (edges smear): frames are stamped on arrival (`camera_main.cpp` `on_frame`), after
+  exposure, readout, USB and the stereo ASIC, so the pose looked up for them is late; poses are stamped at the poll
+  (bridge) or controller tick (native), not at their IMU sample. Fix the stamps, not the map: (1) frame stamp =
+  exposure time from the SDK's global-time `sdk_timestamp_ms`/`sensor_timestamp_us` (per-frame latency, no jitter);
+  (2) pose stamp = `imu_host_monotonic_ns` in the bridge and `mapper.pose_at`; (3) fit the constant left over on the
+  complete export's slew episodes with `replay.py` (sweep about -60..+20 ms, keep the offset where consecutive frames
+  agree best) and apply it at the frame stamp. TF-at-stamp then places every scan right; FastDEM needs no change.
+  Test once the rest of the stack is in place.
 - A TensorRT bundle of the sim-trained (cabin + height map) model: the tested bundle is the dual-IR X-VLA.

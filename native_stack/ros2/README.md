@@ -80,9 +80,12 @@ Tailscale link could not carry (state fell to 2.6 Hz); with `--camera-hz 0.5` st
 
 `run_robot.sh` starts `kaivuri-control` (dry unless `--live-pwm`) and `kaivuri-camera` (both cameras, 30 fps IR and
 depth, capture settings from `config/heightmap_pipeline.json`), then `robot.launch.py`: this bridge (100 Hz state,
-30 Hz IR, 5 Hz depth), `robot_state_publisher`, `depth_to_cloud` -> FastDEM -> `heightmap_image`. ROS stays on the
-board (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`) unless that variable is set: depth and clouds would fill the
-network. Setup, once, in `~/kp-ros-ws` (`KAIVURI_ROS_WS`):
+30 Hz IR, 5 Hz depth), `robot_state_publisher`, `depth_to_cloud` -> FastDEM -> `heightmap_image`. The stack runs
+board-only (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, domain `KAIVURI_LOCAL_DOMAIN`, 77): depth and clouds would
+fill the network. `--net` adds a `domain_bridge` (`sudo apt install ros-jazzy-domain-bridge`) that republishes only
+`net_bridge.yaml`'s topics (heightmaps, state, TF) to `ROS_DOMAIN_ID` (42); viewers join that domain, and DDS sends a
+topic over the network only while something there subscribes. Add a topic to the YAML for a demo that needs it.
+Setup, once, in `~/kp-ros-ws` (`KAIVURI_ROS_WS`):
 
 ```bash
 source /opt/ros/jazzy/setup.bash

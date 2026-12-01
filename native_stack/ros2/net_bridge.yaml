@@ -1,0 +1,23 @@
+# domain_bridge whitelist: what leaves the board with run_robot.sh --net. The stack runs board-only on
+# KAIVURI_LOCAL_DOMAIN; only these topics are republished to the network domain (ROS_DOMAIN_ID, default 42).
+# Heightmaps, state and TF only: clouds, raw depth and 30 fps IR stay on the board (they fill the network).
+# For a demo that needs more, add the topic here, e.g. an IR stream:
+#   excavator/cameras/cabin/image_raw: {type: sensor_msgs/msg/Image}
+# Nothing flows back (no reversed / bidirectional entries): commands to the robot stay explicit.
+name: kaivuri_net_bridge
+from_domain: 77
+to_domain: 42
+topics:
+  excavator/heightmap: {type: sensor_msgs/msg/Image}
+  excavator/heightmap/image: {type: sensor_msgs/msg/Image}
+  fastdem/mapping/height: {type: sensor_msgs/msg/Image}
+  fastdem/mapping/image: {type: sensor_msgs/msg/Image}
+  fastdem/mapping/age: {type: sensor_msgs/msg/Image}
+  excavator/maps/metadata: {type: std_msgs/msg/String}
+  excavator/episode: {type: std_msgs/msg/String}
+  joint_states: {type: sensor_msgs/msg/JointState}
+  excavator/joint_angles: {type: std_msgs/msg/Float32MultiArray}
+  excavator/feedback_healthy: {type: std_msgs/msg/Bool}
+  excavator/adapter_info: {type: std_msgs/msg/String}
+  tf: {type: tf2_msgs/msg/TFMessage}
+  tf_static: {type: tf2_msgs/msg/TFMessage}

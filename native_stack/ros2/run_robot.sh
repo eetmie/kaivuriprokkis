@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # The robot stack with its ROS side: kaivuri-control and kaivuri-camera (native), then robot.launch.py.
-#   native_stack/ros2/run_robot.sh [--live-pwm] [launch args, e.g. gamepad:=auto camera_hz:=30]
+#   native_stack/ros2/run_robot.sh [--live-pwm] [--net] [launch args, e.g. gamepad:=auto camera_hz:=30]
 # PWM stays dry unless --live-pwm. Capture settings come from config/heightmap_pipeline.json as in record_native.py.
 # Needs /opt/ros/jazzy and the colcon workspace (KAIVURI_ROS_WS, default ~/kp-ros-ws: FastDEM + depth_to_cloud).
-# ROS stays on this board unless ROS_AUTOMATIC_DISCOVERY_RANGE is set: depth and clouds would flood the network.
+# The stack runs board-only on KAIVURI_LOCAL_DOMAIN (77): depth and clouds would fill the network. --net adds a
+# domain_bridge that republishes only net_bridge.yaml's topics (heightmaps, state, TF) to ROS_DOMAIN_ID (42);
+# DDS sends a topic over the network only while something there subscribes to it.
 set -eo pipefail
 NATIVE="$(cd "$(dirname "$0")/.." && pwd)"
-PWM=(); [ "$1" = --live-pwm ] && { PWM=(--live-pwm); shift; }
+PWM=() NET=
+while [ "$1" = --live-pwm ] || [ "$1" = --net ]; do
+  [ "$1" = --live-pwm ] && PWM=(--live-pwm) || NET=1; shift
+done
 source /opt/ros/jazzy/setup.bash
 source "${KAIVURI_ROS_WS:-$HOME/kp-ros-ws}/install/setup.bash"
-export ROS_AUTOMATIC_DISCOVERY_RANGE=${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}
+NET_DOMAIN=${ROS_DOMAIN_ID:-42}
+export ROS_DOMAIN_ID=${KAIVURI_LOCAL_DOMAIN:-77} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+[ "$NET_DOMAIN" != "$ROS_DOMAIN_ID" ] || { echo "network and board domains must differ" >&2; exit 1; }
 RT=${KAIVURI_RUNTIME:-/tmp/kvr-ros}
 ARM=233522073919 CAB=141722076647  # camera 1: wrist (mounted upside down), camera 2: cabin; as record_native.py
 read -r SHIFT_ARM SHIFT_CAB UNITS CLAMP < <(python3 -c "import json,sys; c=json.load(open(sys.argv[1]))['capture']; \
@@ -47,6 +54,11 @@ done
 sleep 1  # USB streams start one after another; let exposure settle as record_native.py does
 ros2 launch "$NATIVE/ros2/robot.launch.py" runtime:="$RT" "$@" &
 LAUNCH=$!
+if [ -n "$NET" ]; then  # the bridge alone discovers over the network; it joins both domains
+  ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET /opt/ros/jazzy/lib/domain_bridge/domain_bridge --from "$ROS_DOMAIN_ID" \
+    --to "$NET_DOMAIN" "$NATIVE/ros2/net_bridge.yaml" &
+  PIDS+=($!)
+fi
 # Poll rather than wait -n: with job control bash runs no trap while blocked in wait.
 alive() { for p in "$LAUNCH" "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || return 1; done; }
 while alive; do sleep 1; done

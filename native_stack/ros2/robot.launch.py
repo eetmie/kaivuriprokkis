@@ -1,15 +1,16 @@
-"""The robot's ROS side in one launch: bridge, robot_state_publisher and the height maps (depth_to_cloud ->
+"""The robot's ROS side in one launch: kaivuri_bridge, robot_state_publisher and the height maps (depth_to_cloud ->
 excavator_maps, the map fastdem_replay makes offline). kaivuri-control and kaivuri-camera run first, natively
 (run_robot.sh starts all of it).
 
   ros2 launch native_stack/ros2/robot.launch.py runtime:=/tmp/kvr-ros [scratchpad:=~/sim-scratchpad-main]
 
-depth_to_cloud and the URDF come from a sim-scratchpad checkout (its ros2/ and assets/urdf); excavator_maps is
-native_stack/ros2/excavator_maps. Both build with FastDEM in a colcon workspace. The URDF's fixed world joint is
-left out: the bridge publishes world -> lower_carriage with the measured chassis tilt. world is the native level base frame (ground
-origin, z up), so map heights are above the ground reference.
+depth_to_cloud and the URDF come from a sim-scratchpad checkout (its ros2/ and assets/urdf); kaivuri_bridge and
+excavator_maps are native_stack/ros2/. All three build with FastDEM in a colcon workspace. The URDF's fixed world joint
+is left out: the bridge publishes world -> lower_carriage with the measured chassis tilt. world is the native level
+base frame (ground origin, z up), so map heights are above the ground reference.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -18,13 +19,26 @@ import subprocess
 import sys
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NATIVE = os.path.dirname(HERE)
 HEIGHTMAPS = os.path.join(NATIVE, "heightmaps")
+
+
+def digest(value):
+    """kaivuri_bridge.py's (excavator_stack.contracts.digest): the shared stack checks these IDs."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def adapter_info(profile):
+    names = ("slew", "lift", "tilt", "scoop")
+    return json.dumps({"interface_id": digest({"version": 1, "names": names, "cameras": profile["cameras"],
+                                               "state": "bounded_position_or_track_velocity_minus1_plus1",
+                                               "action": "signed_actuation_minus1_plus1_zero_neutral"}),
+                       "calibration_id": digest(profile)})
 
 
 def nodes(context):
@@ -41,17 +55,17 @@ def nodes(context):
     if "world_fixed" in urdf:
         raise RuntimeError("could not drop the URDF's world joint")
     wall = {"use_sim_time": False}
+    profile_path = os.path.join(HERE, "kaivuri.profile.json")
     projection = json.loads(open(os.path.join(NATIVE, "config", "heightmap_pipeline.json")).read())["projection"]
     revision = subprocess.run(["git", "-C", NATIVE, "describe", "--always", "--dirty"], capture_output=True,
                               text=True).stdout.strip() or "unknown"
     return [
-        ExecuteProcess(
-            cmd=["python3", "-B", os.path.join(HERE, "kaivuri_bridge.py"), "live",
-                 "--socket", os.path.join(runtime, "control.sock"), "--frames", os.path.join(runtime, "cameras"),
-                 "--library", os.path.join(NATIVE, "build", "libkaivuri_frames.so"), "--calibration", calibration,
-                 "--gamepad", arg("gamepad"), "--camera-hz", arg("camera_hz"), "--depth-hz", arg("map_hz"),
-                 "--state-hz", arg("state_hz"), *(["--commands"] if arg("commands") == "true" else [])],
-            name="kaivuri_bridge", output="screen"),
+        Node(package="kaivuri_bridge", executable="kaivuri_bridge", name="kaivuri_bridge", output="screen",
+             parameters=[{"socket": os.path.join(runtime, "control.sock"), "frames": os.path.join(runtime, "cameras"),
+                          "profile": profile_path, "adapter_info": adapter_info(json.load(open(profile_path))),
+                          "calibration": calibration, "gamepad": arg("gamepad"),
+                          "camera_hz": float(arg("camera_hz")), "depth_hz": float(arg("map_hz")),
+                          "state_hz": float(arg("state_hz")), "commands": arg("commands") == "true"}, wall]),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[{"robot_description": urdf}, wall]),
         # Stride 4 and the arm rules as the native mapper (config/heightmap_pipeline.json), so the maps match it.

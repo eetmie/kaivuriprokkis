@@ -5,7 +5,9 @@ viewer, and later one client, works on either. It follows the excavator-vla topi
 topics. Read-only by default (STATUS polls only); `live --commands` also accepts `/excavator/command`.
 
 ROS 2 Jazzy runs bare metal on the board (`ros-jazzy-ros-base`, from the official ROS apt source, 2026-11-10).
-The bridge is one Python file; no colcon build.
+On the robot the bridge is the `kaivuri_bridge` C++ node (`kaivuri_bridge/`, started by `robot.launch.py`): the
+same topics, with state and commands, IR and depth each on their own executor thread. `kaivuri_bridge.py` is the
+Python original, kept for `replay` and for a quick run without a colcon build.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -97,8 +99,9 @@ git -C ~/sim-scratchpad-main sparse-checkout set ros2 assets/urdf config/heightm
 mkdir -p ~/kp-ros-ws/src && cd ~/kp-ros-ws/src
 git clone https://github.com/eetmie/FastDEM.git && git -C FastDEM checkout 9958658722cf93487902c33dcc8d0c96f985c935
 git clone https://github.com/ANYbotics/grid_map.git && git -C grid_map checkout d9614992e36c66d3fe67d9125ca105a0a47676fe
-ln -s ~/sim-scratchpad-main/ros2/depth_to_cloud_cpp . && ln -s ~/kp-ros/native_stack/ros2/excavator_maps .
-cd .. && colcon build --packages-up-to excavator_maps excavator_depth_to_cloud --cmake-args -DCMAKE_BUILD_TYPE=Release
+ln -s ~/sim-scratchpad-main/ros2/depth_to_cloud_cpp . && ln -s ~/kp-ros/native_stack/ros2/{excavator_maps,kaivuri_bridge} .
+cd .. && colcon build --packages-up-to excavator_maps excavator_depth_to_cloud kaivuri_bridge \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
 native_stack/ros2/run_robot.sh
 ```
 
@@ -125,15 +128,22 @@ Memory and CPU (PSS, % of one core; dry controller at 100 Hz, both cameras with 
 | | native heightmaps (`record_native.py --depth heightmaps`) | this stack |
 | --- | --- | --- |
 | control + camera | 49 MB, 10 % | 49 MB, 10 % |
-| maps | `log_heightmaps.py` + `fastdem_replay` 93 MB, 23 % | bridge 57, depth_to_cloud 23, excavator_maps 20, robot_state_publisher 15, `ros2 launch` 49 MB; 32 % |
-| total | 145 MB, 48 % (with the recorder writing IR) | 213 MB, 42 % |
+| maps | `log_heightmaps.py` + `fastdem_replay` 93 MB, 23 % | bridge 20, depth_to_cloud 21, excavator_maps 18, robot_state_publisher 13, `ros2 launch` 44 MB; 35 % |
+| total | 145 MB, 48 % (with the recorder writing IR) | 171 MB, 45 % |
+
+The Python bridge was 57 MB here and, sharing one thread between 100 Hz state, 30 Hz IR, commands and depth,
+held maps at 4.6 Hz under pi0.5. With the C++ bridge, pi0.5 (smoke9, 440 ms p50) and 30 Hz commands at once
+(`sanity.sh`, 2026-12-01): maps 4.93 Hz (the native logger on the same frames 5.0), IR 30.0 Hz, state 100 Hz,
+control 100 Hz and armed throughout, MemAvailable at least 690 MB. It matches the Python bridge on the same live
+input: IR and depth pixel-identical, state and TF within sensor noise; depth is stamped after the read (the Python
+stamped before converting, up to 8 ms early).
 
 ## Not done yet
 
 - Command signs in the profile are not commissioned: check each axis with powered motion at a small magnitude
   first. Slew also needs `kaivuri-control --enable-slew`.
 - Recorded depth in `replay`; compressed images for WiFi viewers.
-- The bridge (Python, 57 MB, 21 %) and the idle `ros2 launch` process (49 MB) are the heavy parts left.
+- The idle `ros2 launch` process (44 MB) is the heaviest part left.
 - The recorded angles pass the profile bounds by ~1-2° at the end stops (sand-depth-001: boom -51°, arm 145.5°,
   bucket -121.3° / +21.7°), so `feedback_healthy` is false 18-28 % of a dig take. Widen the bounds (it changes the
   normalization) or keep them.

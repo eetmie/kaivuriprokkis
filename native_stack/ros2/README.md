@@ -79,12 +79,15 @@ Tailscale link could not carry (state fell to 2.6 Hz); with `--camera-hz 0.5` st
 ## Robot stack with the ROS height map (2026-12-01)
 
 `run_robot.sh` starts `kaivuri-control` (dry unless `--live-pwm`) and `kaivuri-camera` (both cameras, 30 fps IR and
-depth, capture settings from `config/heightmap_pipeline.json`), then `robot.launch.py`: this bridge (100 Hz state,
-30 Hz IR, 5 Hz depth), `robot_state_publisher`, `depth_to_cloud` -> `excavator_maps`. The stack runs
-board-only (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, domain `KAIVURI_LOCAL_DOMAIN`, 77): depth and clouds would
-fill the network. `--net` adds a `domain_bridge` (`sudo apt install ros-jazzy-domain-bridge`) that republishes only
-`net_bridge.yaml`'s topics (heightmaps, state, TF) to `ROS_DOMAIN_ID` (42); viewers join that domain, and DDS sends a
-topic over the network only while something there subscribes. Add a topic to the YAML for a demo that needs it.
+depth), then `robot.launch.py`: this bridge, `robot_state_publisher`, `depth_to_cloud` -> `excavator_maps`. Cameras,
+ROS domains and rates (control 100 Hz, state 100 Hz, IR 30 Hz, maps 5 Hz) come from the machine profile
+(`configuration_files/profiles/jetson/profile.yaml`, `cameras` and `ros`); capture settings from
+`config/heightmap_pipeline.json` as in `record_native.py`. `commands:=true` lets the bridge drive from
+`/excavator/command`. The stack runs board-only (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` on `ros.local_domain`,
+77): depth and clouds would fill the network. `--net` adds a `domain_bridge` (`sudo apt install
+ros-jazzy-domain-bridge`) that republishes only `net_bridge.yaml`'s topics (heightmaps, state, TF) to
+`ros.network_domain` (42); viewers join that domain, and DDS sends a topic over the network only while something
+there subscribes. Add a topic to the YAML for a demo that needs it.
 Setup, once, in `~/kp-ros-ws` (`KAIVURI_ROS_WS`):
 
 ```bash
@@ -102,7 +105,7 @@ native_stack/ros2/run_robot.sh
 `excavator_maps` publishes the sim's map contract (sim-scratchpad `ros2/LATEST.md`): `/excavator/heightmap` (+`/image`,
 64 x 64 front, cabin yaw), `/fastdem/mapping/{height,image,age}` (160 x 160 surround), `/fastdem/mapping/cloud` (RViz,
 on subscription), latched `/excavator/maps/metadata`, TF `world -> excavator_{front,surround}_map` and
-`/fastdem/reset_map`. The map itself is `tools/heightmap_bench/excavator_map.hpp`, which `fastdem_replay` (offline
+`/fastdem/reset_map`. The map itself is `heightmaps/excavator_map.hpp`, which `fastdem_replay` (offline
 replay, the native logger, the sim's robot backend) also runs: one implementation, so live and replayed maps match.
 Moving `mapper.update` into it changed no output (complete export episode 0, 150 frames, both modes: front,
 surround and age bit-identical). One map per cabin scan, with the arm scan within 100 ms (cabin first, the arm only

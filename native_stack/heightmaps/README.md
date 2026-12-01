@@ -10,7 +10,7 @@ the core part of sim-scratchpad's `ros2/fastdem.patch`) and writes `fastdem_repl
 `fastdem_replay.cpp` elsewhere need that header beside it:
 
 ```bash
-native_stack/tools/heightmap_bench/build_fastdem.sh
+native_stack/heightmaps/build_fastdem.sh
 ```
 
 ### Offline from a complete export (no robot sessions needed)
@@ -22,8 +22,8 @@ folders from it as symlinks, so the arm filter and mapper can be re-run with any
 ```bash
 cd native_stack
 uv venv -p 3.12 ../.venv-heightmaps && uv pip install -p ../.venv-heightmaps/bin/python "lerobot[dataset]==0.6.1" scipy av pillow pyyaml
-export PYTHONPATH=tools:tools/heightmap_bench OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-h=tools/heightmap_bench
+export PYTHONPATH=tools:heightmaps OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+h=heightmaps
 sessions=$(python3 $h/sessions_from_export.py ~/Desktop/heightmap_tests_complete /tmp/hm-sessions)
 ../.venv-heightmaps/bin/python $h/replay.py $sessions --episode 0 \
   --calibration $h/calibration.json --fastdem $h/fastdem_replay --config $h/fastdem.yaml \
@@ -51,8 +51,8 @@ records under `native/`. The recorded camera streams are monochrome IR in the
 three-channel LeRobot image fields.
 
 ```bash
-python native_stack/tools/heightmap_bench/add_to_native.py "$NATIVE_EXPORT" "$OUTPUT/cabin-only" "$FULL_OUTPUT/cabin-only"
-python native_stack/tools/heightmap_bench/add_to_native.py "$NATIVE_EXPORT" "$OUTPUT/cabin-arm-fused" "$FULL_OUTPUT/cabin-arm-fused"
+python native_stack/heightmaps/add_to_native.py "$NATIVE_EXPORT" "$OUTPUT/cabin-only" "$FULL_OUTPUT/cabin-only"
+python native_stack/heightmaps/add_to_native.py "$NATIVE_EXPORT" "$OUTPUT/cabin-arm-fused" "$FULL_OUTPUT/cabin-arm-fused"
 ```
 
 The script checks frame, episode and source alignment before adding the two map
@@ -62,7 +62,7 @@ parent of the two full dataset roots to run the verifier with `--full`.
 
 ## Live throughput benchmark on pikkumasi2tb
 
-The sidecar in `~/kp-depth-close/native_stack/tools/heightmap_bench` runs the
+The sidecar in `~/kp-depth-close/native_stack/tools/heightmap_bench` (before the move to `native_stack/heightmaps`) runs the
 existing native camera publisher and a private, dry 200 Hz controller with real
 IMU/FK. It reads the latest native shared-memory depth frames and matches each
 camera independently to timestamped gravity-aligned FK. It skips duplicate or
@@ -82,7 +82,7 @@ live map schedule is capped at 5 Hz by default. Use `--map-hz 6` to repeat the t
 ```bash
 cd ~/kp-depth-close/native_stack
 export PYTHONPATH=tools OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-h=tools/heightmap_bench
+h=heightmaps
 b="$HOME/bundles/pi05-dig10k-rowtime"
 python3 "$h/bench_live.py" --native . --out "$HOME/heightmap-bench-$(date +%s)" \
   --mode fused --seconds 120 --map-hz 5 --policy-hz 2 \
@@ -109,7 +109,7 @@ warm-up. Camera, control, inference and map statistics use that common window.
 ### Compare live and recorded depth
 
 The original `tools/record_native.py` sessions, including resumed takes, are
-inputs to `heightmap_bench/replay.py`. Record with that tool as usual. To
+inputs to `heightmaps/replay.py`. Record with that tool as usual. To
 reproduce the flat calibration setup, use `--depth-units-um 100
 --cam1-disparity-shift 25 --cam2-disparity-shift 0` if those options are not
 already part of your recording command. Replay reads the actual depth metadata
@@ -129,7 +129,7 @@ final maps, and `updates.jsonl` reports each camera’s rejection rate.
 ```bash
 cd ~/kp-depth-close/native_stack
 export PYTHONPATH=tools OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-h=tools/heightmap_bench
+h=heightmaps
 "$HOME/kaivuriprokkis/.venv-lerobot061/bin/python" "$h/replay.py" \
   "$HOME/data_collection/native_sessions/flat-calib-texture-001" --episode 2 \
   --calibration "$h/calibration.json" --fastdem "$h/fastdem_replay" --config "$h/fastdem.yaml" \

@@ -83,7 +83,7 @@ def quat_matrix(w, x, y, z):
 
 def chassis_transform(status, track_pivot_m):
     """(t, (x, y, z, w)) of URDF lower_carriage in world (the native level base: ground origin, z up) from the
-    controller's measured chassis tilt, or None without valid FK. As heightmap_bench mapper.pose_at: the machine
+    controller's measured chassis tilt, or None without valid FK. As heightmaps/mapper.pose_at: the machine
     tips about the track end on the low side, track_pivot_m ahead of or behind the slew axis."""
     tilt, joints = status.get('cabin_tilt_quat_wxyz'), status.get('fk_joint_xyz_m')
     if not status.get('fk_valid') or tilt is None or joints is None:

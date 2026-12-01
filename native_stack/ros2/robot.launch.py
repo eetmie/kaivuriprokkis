@@ -24,7 +24,7 @@ from launch_ros.actions import Node
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NATIVE = os.path.dirname(HERE)
-HEIGHTMAP_BENCH = os.path.join(NATIVE, "tools", "heightmap_bench")
+HEIGHTMAPS = os.path.join(NATIVE, "heightmaps")
 
 
 def nodes(context):
@@ -50,7 +50,7 @@ def nodes(context):
                  "--socket", os.path.join(runtime, "control.sock"), "--frames", os.path.join(runtime, "cameras"),
                  "--library", os.path.join(NATIVE, "build", "libkaivuri_frames.so"), "--calibration", calibration,
                  "--gamepad", arg("gamepad"), "--camera-hz", arg("camera_hz"), "--depth-hz", arg("map_hz"),
-                 "--state-hz", arg("state_hz")],
+                 "--state-hz", arg("state_hz"), *(["--commands"] if arg("commands") == "true" else [])],
             name="kaivuri_bridge", output="screen"),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[{"robot_description": urdf}, wall]),
@@ -62,7 +62,7 @@ def nodes(context):
                          {"max_rate_hz": 2 * float(arg("map_hz")), "stride": projection["stride"]}, wall],
              output="screen"),
         Node(package="excavator_maps", executable="excavator_maps", name="excavator_maps",
-             parameters=[{"fastdem_config": os.path.join(HEIGHTMAP_BENCH, "fastdem.yaml"),
+             parameters=[{"fastdem_config": os.path.join(HEIGHTMAPS, "fastdem.yaml"),
                           "arm_min_view_deg": float(projection["arm_min_view_deg"]),
                           "arm_min_forward_m": float(projection["arm_min_forward_m"]),
                           "robot_revision": revision}, wall],
@@ -74,10 +74,12 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("runtime", default_value="/tmp/kvr-ros", description="kaivuri-control/-camera runtime dir"),
         DeclareLaunchArgument("scratchpad", default_value="~/sim-scratchpad-main"),
-        DeclareLaunchArgument("calibration", default_value=os.path.join(HEIGHTMAP_BENCH, "calibration.json")),
+        DeclareLaunchArgument("calibration", default_value=os.path.join(HEIGHTMAPS, "calibration.json")),
         DeclareLaunchArgument("gamepad", default_value="none"),
         DeclareLaunchArgument("camera_hz", default_value="30"),
         DeclareLaunchArgument("map_hz", default_value="5"),
         DeclareLaunchArgument("state_hz", default_value="100"),
+        DeclareLaunchArgument("commands", default_value="false",
+                              description="true: the bridge drives the controller from /excavator/command"),
         OpaqueFunction(function=nodes),
     ])

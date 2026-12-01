@@ -17,7 +17,7 @@ find_package(fastdem REQUIRED)
 # The map core lives beside fastdem_replay (offline); resolve through the workspace symlink to the checkout.
 get_filename_component(HERE "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
 add_executable(excavator_maps src/excavator_maps_node.cpp)
-target_include_directories(excavator_maps PRIVATE "${HERE}/../../tools/heightmap_bench")
+target_include_directories(excavator_maps PRIVATE "${HERE}/../../heightmaps")
 target_link_libraries(excavator_maps fastdem::fastdem rclcpp::rclcpp tf2_ros::tf2_ros tf2_eigen::tf2_eigen
   ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${std_srvs_TARGETS} ${geometry_msgs_TARGETS})
 install(TARGETS excavator_maps DESTINATION lib/${PROJECT_NAME})

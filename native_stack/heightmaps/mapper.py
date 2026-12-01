@@ -59,7 +59,7 @@ def pose_at(t, times, poses, pivot):
 
 def pipeline_defaults(parser, sections):
     candidates = (Path(__file__).parent / "config/heightmap_pipeline.json",
-                  Path(__file__).resolve().parents[2] / "config/heightmap_pipeline.json")
+                  Path(__file__).resolve().parents[1] / "config/heightmap_pipeline.json")
     path = next((p for p in candidates if p.is_file()), candidates[0])
     selector = argparse.ArgumentParser(add_help=False)
     selector.add_argument("--pipeline-config", type=Path, default=path)

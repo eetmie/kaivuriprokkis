@@ -1,9 +1,9 @@
-"""kaivuri_bridge.chassis_transform vs heightmap_bench mapper.pose_at: a point on the slew link lands where the native
+"""kaivuri_bridge.chassis_transform vs heightmaps/mapper.pose_at: a point on the slew link lands where the native
 FK (with the track-end tilt pivot) puts it. Needs NumPy and SciPy (.venv-heightmaps); no ROS."""
 from pathlib import Path
 import sys, types, numpy as np
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'ros2'), str(ROOT / 'tools/heightmap_bench'), str(ROOT / 'tools')]
+sys.path[:0] = [str(ROOT / 'ros2'), str(ROOT / 'heightmaps'), str(ROOT / 'tools')]
 for m in ('rclpy', 'rclpy.executors', 'rclpy.node', 'rclpy.qos', 'geometry_msgs.msg', 'sensor_msgs.msg', 'std_msgs.msg', 'tf2_ros'):
     sys.modules[m] = types.SimpleNamespace(ExternalShutdownException=0, Node=object, TransformStamped=0, CameraInfo=0, Image=0,
         JointState=0, DurabilityPolicy=0, QoSProfile=0, Bool=0, Float32MultiArray=0, MultiArrayDimension=0, String=0,

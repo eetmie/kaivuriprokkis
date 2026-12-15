@@ -22,6 +22,7 @@ notes and recorded provenance use these paths. The height maps are in `../height
 | | |
 | --- | --- |
 | `export_episodes.py` | native episodes -> LeRobot v3 |
+| `pack_ir.py` | pack a session's raw IR (`camN.y8`) into AV1 video beside it, offline; about 170x smaller, raw kept (needs `pip install av`) |
 | `sand_height.py`, `arm_model.py` | depth calibration and sand height; the arm surface model the masks use |
 | `imu_audit.py`, `fusion_replay.py` (+ `fusion_replay/replay.c`) | IMU chain audit; offline Fusion AHRS replay |
 | `sidecam_tags.py`, `sidecam_audit.py` | side-camera AprilTags; FK/IMU audit against them |

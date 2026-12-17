@@ -4,14 +4,14 @@ excavator_maps, the map fastdem_replay makes offline). kaivuri-control and kaivu
 
   ros2 launch native_stack/ros2/robot.launch.py runtime:=/tmp/kvr-ros [scratchpad:=~/sim-scratchpad-main]
 
-depth_to_cloud and the URDF come from a sim-scratchpad checkout (its ros2/ and assets/urdf); kaivuri_bridge and
-excavator_maps are native_stack/ros2/. All three build with FastDEM in a colcon workspace. The URDF's fixed world joint
+depth_to_cloud (depth_to_cloud_cpp, its parameters from self_filter.py), kaivuri_bridge and excavator_maps are
+native_stack/ros2/; only the shared URDF (assets/urdf) comes from a sim-scratchpad checkout. All three build with
+FastDEM in a colcon workspace. The URDF's fixed world joint
 is left out: the bridge publishes world -> lower_carriage with the measured chassis tilt. world is the native level
 base frame (ground origin, z up), so map heights are above the ground reference.
 """
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -43,15 +43,13 @@ def adapter_info(profile):
 
 def nodes(context):
     arg = lambda name: os.path.expanduser(LaunchConfiguration(name).perform(context))  # noqa: E731
-    ros2_dir, runtime, calibration = os.path.join(arg("scratchpad"), "ros2"), arg("runtime"), arg("calibration")
-    sys.path.insert(0, ros2_dir)
-    spec = importlib.util.spec_from_file_location("sim_mapping", os.path.join(ros2_dir, "mapping.launch.py"))
-    mapping = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mapping)
+    scratchpad, runtime, calibration = arg("scratchpad"), arg("runtime"), arg("calibration")
+    sys.path.insert(0, HERE)
     from robot_boxes import read_urdf
+    from self_filter import depth_to_cloud_params
 
-    urdf = re.sub(r'\s*<link name="world"\s*/>|\s*<joint name="world_fixed".*?</joint>', "", read_urdf(ros2_dir),
-                  flags=re.S)
+    urdf = re.sub(r'\s*<link name="world"\s*/>|\s*<joint name="world_fixed".*?</joint>', "",
+                  read_urdf(os.path.join(scratchpad, "ros2")), flags=re.S)
     if "world_fixed" in urdf:
         raise RuntimeError("could not drop the URDF's world joint")
     wall = {"use_sim_time": False}
@@ -72,7 +70,7 @@ def nodes(context):
         # The bridge sets the map rate (newest depth frame per tick, as the native logger); depth_to_cloud's own cap
         # sits above it, or ticks 167 ms apart on the 30 fps grid would be dropped.
         Node(package="excavator_depth_to_cloud", executable="depth_to_cloud", name="depth_to_cloud",
-             parameters=[mapping.depth_to_cloud_params(calibration),
+             parameters=[depth_to_cloud_params(calibration, scratchpad, os.path.join(runtime, "arm_grids.bin")),
                          {"max_rate_hz": 2 * float(arg("map_hz")), "stride": projection["stride"]}, wall],
              output="screen"),
         Node(package="excavator_maps", executable="excavator_maps", name="excavator_maps",
@@ -87,7 +85,8 @@ def nodes(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("runtime", default_value="/tmp/kvr-ros", description="kaivuri-control/-camera runtime dir"),
-        DeclareLaunchArgument("scratchpad", default_value="~/sim-scratchpad-main"),
+        DeclareLaunchArgument("scratchpad", default_value="~/sim-scratchpad-main",
+                              description="a sim-scratchpad checkout, for its assets/urdf"),
         DeclareLaunchArgument("calibration", default_value=os.path.join(HEIGHTMAPS, "calibration.json")),
         DeclareLaunchArgument("gamepad", default_value="none"),
         DeclareLaunchArgument("camera_hz", default_value="30"),

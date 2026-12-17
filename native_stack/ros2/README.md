@@ -16,7 +16,8 @@ python3 -B native_stack/ros2/kaivuri_bridge.py replay SESSION --episode 1   # a 
 ```
 
 `live` reads the controller socket and the `kaivuri-camera` frame store at their default paths (`--socket`,
-`--frames`). Viewer, on any machine with the sim-scratchpad checkout and `rviz2`:
+`--frames`). Viewer, on any machine with a sim-scratchpad checkout at `1ac1316` or older (main dropped this launch file
+in `2d27761`) and `rviz2`:
 
 ```bash
 ros2 launch scripts/sim-scratchpad/ros2/view_excavator.launch.py sim:=false   # sim:=true for Isaac
@@ -95,15 +96,20 @@ Setup, once, in `~/kp-ros-ws` (`KAIVURI_ROS_WS`):
 ```bash
 source /opt/ros/jazzy/setup.bash
 git clone --filter=blob:none --sparse https://github.com/eetmie/sim-scratchpad.git ~/sim-scratchpad-main
-git -C ~/sim-scratchpad-main sparse-checkout set ros2 assets/urdf config/heightmaps   # GIT_LFS_SKIP_SMUDGE=1
+git -C ~/sim-scratchpad-main sparse-checkout set assets/urdf   # only the shared URDF; GIT_LFS_SKIP_SMUDGE=1
 mkdir -p ~/kp-ros-ws/src && cd ~/kp-ros-ws/src
 git clone https://github.com/eetmie/FastDEM.git && git -C FastDEM checkout 9958658722cf93487902c33dcc8d0c96f985c935
 git clone https://github.com/ANYbotics/grid_map.git && git -C grid_map checkout d9614992e36c66d3fe67d9125ca105a0a47676fe
-ln -s ~/sim-scratchpad-main/ros2/depth_to_cloud_cpp . && ln -s ~/kp-ros/native_stack/ros2/{excavator_maps,kaivuri_bridge} .
+ln -s ~/kp-ros/native_stack/ros2/{depth_to_cloud_cpp,excavator_maps,kaivuri_bridge} .
 cd .. && colcon build --packages-up-to excavator_maps excavator_depth_to_cloud kaivuri_bridge \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 native_stack/ros2/run_robot.sh
 ```
+
+`depth_to_cloud_cpp`, `arm_grid.py` and `robot_boxes.py` are sim-scratchpad `ros2/` at `1ac1316` unchanged (main
+dropped them in `2d27761`); `self_filter.py` is that checkout's `mapping.launch.py` parameter part, reading the arm
+filter from `config/heightmap_pipeline.json` and `config/arm_model.npz` (the same values, checked parameter by
+parameter). The arm grids go to the runtime folder.
 
 `excavator_maps` publishes the sim's map contract (sim-scratchpad `ros2/LATEST.md`): `/excavator/heightmap` (+`/image`,
 64 x 64 front, cabin yaw), `/fastdem/mapping/{height,image,age}` (160 x 160 surround), `/fastdem/mapping/cloud` (RViz,

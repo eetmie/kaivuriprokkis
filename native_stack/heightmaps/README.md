@@ -3,9 +3,9 @@
 This exporter reads committed native episodes, including resumed recording runs, and writes two LeRobot 0.6.1 datasets. It uses the robot checkout's `sand_height.py`, `native_sessions.py`, `export_episodes.py` and arm mesh distance grid. Run it with those tools on `PYTHONPATH`. Calibration needs NumPy and SciPy. Replay needs LeRobot with its dataset dependencies, Pillow and PyAV. The attached C++ adapter uses the same FastDEM core as the ROS workspace.
 
 Build the adapter on any machine (x86 or Jetson; needs cmake, g++, Eigen3, yaml-cpp, spdlog, fmt).
-`build_fastdem.sh` clones FastDEM at the commit the robot runs (`5cd3e25`), applies
-`fastdem-core.patch` (pinned nanoGrid, scan-time map stamps, no stray `(0,0,0)` raster points;
-the core part of sim-scratchpad's `ros2/fastdem.patch`) and writes `fastdem_replay` next to it. The adapter runs
+`build_fastdem.sh` clones the FastDEM the robot runs, `eetmie/FastDEM` at the commit `native_stack/ros2` pins
+(`9958658`: upstream `5cd3e25` plus pinned nanoGrid, scan-time map stamps and no stray `(0,0,0)` raster points),
+and writes `fastdem_replay` next to it. A work folder from the older upstream + patch build is refused; remove it. The adapter runs
 `excavator_map.hpp`, the map the robot's ROS node (`native_stack/ros2/excavator_maps`) makes live; builds that copy
 `fastdem_replay.cpp` elsewhere need that header beside it:
 

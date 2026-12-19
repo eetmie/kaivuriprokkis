@@ -1,8 +1,8 @@
-"""One live runner for the excavator's VLA fine-tunes: GR00T N1.7 and pi0.5 (OpenPI).
+"""One live runner for the excavator's policies: GR00T N1.7, pi0.5 (OpenPI) and ACT.
 
-The bundle picks the model (bundle.json `policy: pi05_openpi_state` -> vla_pi05.py, a GR00T
-export -> vla_groot.py); everything else is shared. `parity` checks the model against its
-fixtures. `run` reads live cameras and the controller, infers continuously and, with --live,
+The bundle picks the model (bundle.json `policy: pi05_openpi_state` -> vla_pi05.py, `policy:
+act_excavator` -> vla_act.py, a GR00T export -> vla_groot.py); everything else is shared.
+`parity` checks the model against its fixtures. `run` reads live cameras and the controller, infers continuously and, with --live,
 sends each chunk as a timed plan (t0 = observation time, so the rows that went stale during
 inference are skipped by the controller). A supervisor thread renews the plan every 100 ms and
 disarms on chunk exhaustion, on observation age, on any controller state but armed and on any
@@ -57,9 +57,11 @@ def bundle_kind(bundle: Path) -> str:
     b = json.loads((Path(bundle) / "bundle.json").read_text())
     if b.get("policy") == "pi05_openpi_state":
         return "pi05"
+    if b.get("policy") == "act_excavator":
+        return "act"
     if "embodiment" in b and "video_delta_indices" in b:
         return "groot"
-    raise ValueError(f"{bundle}: neither a pi05_openpi_state nor a GR00T N1.7 bundle")
+    raise ValueError(f"{bundle}: not a pi05_openpi_state, GR00T N1.7 or act_excavator bundle")
 
 
 def load_model(a):
@@ -68,6 +70,9 @@ def load_model(a):
         import vla_pi05
         return vla_pi05.Model(Path(a.bundle), Path(a.cache), Path(a.fixtures) if a.fixtures else None,
                               Path(a.build), a.min_cosine, a.max_abs)
+    if a.kind == "act":
+        import vla_act
+        return vla_act.Model(Path(a.bundle), Path(a.cache), Path(a.vla_root), a.max_abs)
     import vla_groot
     contract = json.loads(Path(a.contract).read_text()) if a.contract else None
     return vla_groot.Policy(Path(a.bundle), contract, Path(a.cache), Path(a.vla_root),
@@ -206,6 +211,8 @@ def run_live(a) -> int:
         if a.rtc == "on" and not pol.rtc:
             raise ValueError("--rtc on: this bundle has no RTC inputs")
         print(pol.describe(rtc_on, a), flush=True)
+        # ACT was tested replanning every `replan_rows` rows, so that is its pace unless --rate-hz says otherwise.
+        rate_hz = a.rate_hz if a.rate_hz is not None else pol.fps / getattr(pol, "replan_rows", np.inf)
         if a.task:
             pol.check_prompt(a.task)                    # refuse an unusable --task before arming
         tasks = TaskList(pol.tasks, a.task, same=pol.same_prompt)
@@ -221,6 +228,7 @@ def run_live(a) -> int:
         fps = float(a.fps or pol.fps)
         delay = RtcDelay(pol.rtc_max if rtc_on else 0, fps, a.rtc_margin_ms)
         log = open(out / "chunks.jsonl" if out else os.devnull, "w")
+        saved = open(out / "frames.y8", "wb") if a.save_frames else None   # cam1 then cam2 per chunk, 640x480 Y8
 
         def observe_retry(deadline_s=2.0):
             end = time.monotonic() + deadline_s
@@ -292,9 +300,9 @@ def run_live(a) -> int:
                 time.sleep(0.02)
                 next_start = time.monotonic()
                 continue
-            if a.rate_hz > 0:
+            if rate_hz > 0:
                 time.sleep(max(0.0, next_start - time.monotonic()))
-                next_start += 1.0 / a.rate_hz
+                next_start += 1.0 / rate_hz
             k, text, version = tasks.current()
             if version != applied:
                 pol.set_prompt(text)
@@ -347,6 +355,10 @@ def run_live(a) -> int:
                    "row0": act[0].round(3).tolist(), "abs_max": np.abs(act).max(0).round(3).tolist(),
                    "timings_ms": {kk: round(v, 1) for kk, v in t.items()}, "accepted": accepted,
                    "reason": reason, "plan_id": pid, "pump": sup.pump if sup else None, "task": pol.task}
+            if saved:
+                for f in frames:
+                    saved.write(f.tobytes())
+                saved.flush()
             chunks.append(act)
             n += 1
             log.write(json.dumps(rec) + "\n")
@@ -431,19 +443,20 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("parity", "run"):
         s = sub.add_parser(name)
-        s.add_argument("--bundle", required=True, help="a GR00T N1.7 or pi05_openpi_state bundle")
+        s.add_argument("--bundle", required=True, help="a GR00T N1.7, pi05_openpi_state or act_excavator bundle")
         s.add_argument("--cache", help="engine cache (default: GR00T ~/.cache/kaivuri-groot/<bundle name>, "
-                                       "pi0.5 <bundle>.cache)")
+                                       "ACT ~/.cache/kaivuri-act/<bundle name>, pi0.5 <bundle>.cache)")
         s.add_argument("--out", help="report path (default: nothing is written)")
         s.add_argument("--build", default=str(NATIVE / "build"), help="native_stack build of this checkout")
         s.add_argument("--fixtures", help="pi0.5: prepare_pi05.py output, run through the engines at every load")
         s.add_argument("--min-cosine", type=float,
                        help="fixture gate (default GR00T parity 0.999 on valves, pi0.5 0.9998 on the chunk)")
         s.add_argument("--max-abs", type=float,
-                       help="fixture gate (default GR00T parity 0.02 on valves, pi0.5 0.01 on the chunk)")
+                       help="fixture gate (default GR00T parity 0.02 on valves, pi0.5 0.01 on the chunk, "
+                            "ACT the bundle's, on valves)")
         s.add_argument("--contract", help="GR00T: normalization contract JSON (default: the bundle's)")
         s.add_argument("--vla-root", default=str(Path.home() / "jetson-orin-nano-vla"),
-                       help="GR00T: engines and host chain")
+                       help="GR00T, ACT: engines and host chain")
         s.add_argument("--history-tolerance-ms", type=float, default=150,
                        help="GR00T frame-history bundles: how far the past frame may sit from the trained lag "
                             "(back-to-back inference stores one every ~250 ms)")
@@ -468,7 +481,9 @@ def main():
     s.add_argument("--start-model", action="store_true", help="with a gamepad, start in model mode, not manual")
     s.add_argument("--task", help="starting prompt (default: the first trained task); added to the list")
     s.add_argument("--seconds", type=float, default=30, help="0 = until Ctrl+C")
-    s.add_argument("--rate-hz", type=float, default=0, help="0 = back to back")
+    s.add_argument("--rate-hz", type=float, help="inference starts per second, 0 = back to back (default: ACT "
+                                                 "fps / replan_rows of the bundle, the others 0)")
+    s.add_argument("--save-frames", action="store_true", help="with --out: the frames of every inference in frames.y8")
     s.add_argument("--fps", type=float, help="plan row rate (default: the bundle's dataset fps)")
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--action-offset-ms", type=float, default=0)
@@ -500,6 +515,11 @@ def main():
             if getattr(a, k, None):
                 p.error(f"--{k} is for GR00T bundles")
         a.cache = a.cache or a.bundle + ".cache"
+    elif a.kind == "act":
+        for k in ("contract", "fixture", "envelope", "fixtures", "min_cosine"):
+            if getattr(a, k, None) is not None:
+                p.error(f"--{k.replace('_', '-')} is not for ACT bundles")
+        a.cache = a.cache or str(Path.home() / ".cache/kaivuri-act" / Path(a.bundle).name)
     else:
         if a.fixtures:
             p.error("--fixtures is for pi0.5 bundles (GR00T checks the fixtures inside its bundle)")
@@ -507,10 +527,15 @@ def main():
         a.min_cosine = 0.999 if a.min_cosine is None else a.min_cosine
         a.max_abs = 0.02 if a.max_abs is None else a.max_abs
     if a.cmd == "run":
+        if a.save_frames and not a.out:
+            p.error("--save-frames needs --out")
         return run_live(a)
     if a.kind == "pi05":
         import vla_pi05
         return vla_pi05.parity(a)
+    if a.kind == "act":
+        import vla_act
+        return vla_act.parity(a)
     import vla_groot
     return vla_groot.parity(a)
 

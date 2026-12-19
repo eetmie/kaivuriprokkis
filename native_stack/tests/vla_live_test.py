@@ -1,6 +1,6 @@
 """vla_live.py and its modules without hardware or GPU: GR00T raw-output gate, RTC prefix/feeds, frame history,
 supervisor stops and cleanup, observation coherence, partial service start, pad drain before arming, the
-pi0.5 adapter's output checks and the CLI's model selection. In-memory fakes only.
+pi0.5 and ACT adapters' checks and the CLI's model selection. In-memory fakes only.
 
     python tests/vla_live_test.py native_stack
 """
@@ -20,6 +20,7 @@ import vla_groot as vg  # noqa: E402
 import vla_live as vl  # noqa: E402
 import vla_observe as vob  # noqa: E402
 import vla_operator as vo  # noqa: E402
+import vla_act  # noqa: E402
 import vla_pi05  # noqa: E402
 
 CONTRACT = {"embodiment": "new_embodiment", "clip_state": True,
@@ -368,18 +369,52 @@ raises(lambda: m.step(y8, status, np.zeros(5, np.float32), {}), "noise")
 raises(lambda: m.set_prompt("dig a hole"), "exported tasks")
 assert m.set_prompt("rock") == 31 and m.task == "rock"
 
+# ── ACT adapter: offsets, signs, camera order, clamping, output checks ──
+
+ACT = {"images": {n: {"height": 240, "width": 320, "scale": 1 / 255} for n in ("cabin", "arm")}, "chunk": 5,
+       "state": {"joints": ["lift", "tilt", "scoop"], "unit": "rad", "offset": [0.0, -0.02813, 0.00355]},
+       "action": {"joints": ["slew", "lift", "tilt", "scoop"], "sign": [1, -1, -1, 1], "clip": 1.0}}
+
+
+def act_model(out):
+    m = object.__new__(vla_act.Model)
+    m.boundary, m.fed = vla_act.Boundary(ACT), []
+    m.engines = SimpleNamespace(run=lambda name, feeds: m.fed.append(feeds) or {"actions": np.asarray(out, np.float32)})
+    return m
+
+
+chunk = np.tile(np.array([0.5, 0.4, -0.3, 1.5], np.float32), (1, 5, 1))
+m = act_model(chunk)
+arm, cabin = np.full((480, 640), 51, np.uint8), np.full((480, 640), 255, np.uint8)
+t = {}
+valves, deg = m.step([arm, cabin], {"angles_rad": [9.0, -0.5, 1.0, -1.0]}, None, t)    # cam1 = arm, cam2 = cabin
+fed = m.fed[0]
+assert np.allclose(valves, [[0.5, -0.4, 0.3, 1.0]] * 5) and t["clamped"] == 5
+assert np.allclose(fed["state"], [[-0.5, 1.0 - 0.02813, -1.0 + 0.00355]]) and fed["state"].dtype == np.float32
+assert fed["arm"].shape == (1, 1, 240, 320) and np.allclose(fed["arm"], 0.2) and np.allclose(fed["cabin"], 1.0)
+assert np.allclose(deg, np.rad2deg(fed["state"][0]), atol=1e-4)
+raises(lambda: act_model(chunk * np.nan).step([arm, cabin], {"angles_rad": [0] * 4}, None, {}), "non-finite")
+raises(lambda: act_model(chunk[:, :3]).step([arm, cabin], {"angles_rad": [0] * 4}, None, {}), "shape")
+raises(lambda: m.step([arm, cabin], {"angles_rad": [0] * 3}, None, {}), "four finite")
+raises(lambda: m.step([arm[:, :600], cabin], {"angles_rad": [0] * 4}, None, {}), "does not fit")
+raises(lambda: vla_act.Boundary({**ACT, "state": {**ACT["state"], "joints": ["slew", "lift", "tilt"]}}), "lift, tilt")
+
 # ── CLI: the bundle picks the model; model-specific flags are refused for the other one ──
 
 with tempfile.TemporaryDirectory() as tmp:
-    pb, gb, other = Path(tmp) / "pi", Path(tmp) / "gr", Path(tmp) / "x"
-    for d, b in ((pb, {"policy": "pi05_openpi_state"}),
+    pb, gb, ab, other = Path(tmp) / "pi", Path(tmp) / "gr", Path(tmp) / "ac", Path(tmp) / "x"
+    for d, b in ((ab, {"policy": "act_excavator"}),
+                 (pb, {"policy": "pi05_openpi_state"}),
                  (gb, {"embodiment": "new_embodiment", "video_delta_indices": [0]}), (other, {"policy": "act"})):
         d.mkdir()
         (d / "bundle.json").write_text(__import__("json").dumps(b))
     assert vl.bundle_kind(pb) == "pi05" and vl.bundle_kind(gb) == "groot"
-    raises(lambda: vl.bundle_kind(other), "neither")
+    raises(lambda: vl.bundle_kind(other), "not a pi05")
+    assert vl.bundle_kind(ab) == "act"
     for argv, text in ((["run", "--bundle", str(gb), "--fixtures", tmp], "for pi0.5"),
                        (["parity", "--bundle", str(pb), "--contract", "c.json"], "for GR00T"),
+                       (["run", "--bundle", str(ab), "--fixtures", tmp], "not for ACT"),
+                       (["run", "--bundle", str(ab), "--save-frames"], "needs --out"),
                        (["run", "--bundle", str(gb), "--task", " "], "--task is empty")):
         sys.argv = ["vla_live.py", *argv]
         try:

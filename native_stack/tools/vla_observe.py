@@ -10,7 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
-CAM1, CAM2 = "233522073919", "141722076647"        # digging_native_640: cam1 = ir2, rotated 180
+from machine_profile import camera
+
+CAM1, CAM2 = camera("arm")[0], camera("cabin")[0]  # digging_native_640: cam1 = ir2, rotated 180
 
 
 def start_services(a, runtime: Path, procs: list):

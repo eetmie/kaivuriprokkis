@@ -25,7 +25,8 @@ from native_sessions import check_resume
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECT = SOURCE.parent
-CAM1, CAM2 = '233522073919', '141722076647'  # camera 1: wrist (mounted upside down), camera 2: cabin
+from machine_profile import camera
+CAM1, CAM2 = camera('arm')[0], camera('cabin')[0]  # camera 1: wrist (mounted upside down), camera 2: cabin
 
 
 def wait_for(path, process, timeout=15):
@@ -89,7 +90,7 @@ def main():
                    help='dry bench only: per-joint sine command amplitude in (0, 1] instead of zero commands')
     args = p.parse_args()
     heightmaps = args.depth == 'heightmaps'
-    hm_tools = SOURCE / 'tools/heightmap_bench'
+    hm_tools = SOURCE / 'heightmaps'
     if heightmaps:
         if args.synthetic or args.resolution != '640x480' or args.fps != 30:
             p.error('heightmaps require real calibrated cameras at 640x480 and 30 FPS')
@@ -140,9 +141,9 @@ def main():
         snapshots['native_stack/' + name] = (SOURCE / name).read_bytes()
     if heightmaps:
         for name in ('config/heightmap_pipeline.json', 'config/arm_model.npz',
-                     'tools/heightmap_bench/calibration.json', 'tools/heightmap_bench/fastdem.yaml',
-                     'tools/heightmap_bench/fastdem_replay', 'tools/heightmap_bench/log_heightmaps.py',
-                     'tools/heightmap_bench/mapper.py'):
+                     'heightmaps/calibration.json', 'heightmaps/fastdem.yaml',
+                     'heightmaps/fastdem_replay', 'heightmaps/log_heightmaps.py',
+                     'heightmaps/mapper.py', 'heightmaps/excavator_map.hpp'):
             snapshots['native_stack/' + name] = (SOURCE / name).read_bytes()
     executable_hashes = {name: hashlib.sha256((args.build / name).read_bytes()).hexdigest()
                          for name in ('kaivuri-control', 'kaivuri-camera', 'kaivuri-record')}

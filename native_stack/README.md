@@ -4,6 +4,12 @@ Built on Spark from 2026-10-11 on. The Python stack it replaced is frozen on bra
 
 This is a working C++17 bench implementation: independent safety/valve service, Pico IMU parser, forward kinematics, and an IR RealSense service with optional same-sensor depth. The control and camera services have no inference runtime, ROS, IK/PID, Jacobian/SVD, video encoder, or GPU context. A separate hardware-free IK/PID preview exercises randomized data-collection commands. An optional separate C++ TensorRT process runs the validated OpenPI pi0.5 LIBERO policy for bench measurements. Python monitoring tools use the standard library.
 
+Layout: `src/`, `include/` the C++ services; `ros2/` the robot's ROS side (`run_robot.sh` starts the whole stack,
+[README](ros2/README.md)); `heightmaps/` the height map (`excavator_map.hpp`, live and offline,
+[README](heightmaps/README.md)); `tools/` the Python tools ([index](tools/README.md)); `config/` algorithm settings
+shared with replay and the sim; `notes/` ([index](notes/README.md)). Machine settings (cameras, ROS domains and
+rates, control and servo configs) are the profile in `../configuration_files/profiles/jetson/`.
+
 | Component | Current behavior |
 | --- | --- |
 | `kaivuri-control` | Configurable loop (100 Hz default); disarmed boot; one command owner; deadman/lease/IMU/deadline checks; direct Linux I2C PWM; complete per-tick FK/IMU snapshot |
@@ -19,7 +25,7 @@ This is a working C++17 bench implementation: independent safety/valve service, 
 | `tools/imu_audit.py` | IMU chain audit from recorded sessions: hinge axes, relative roll, angle gain/lag, cabin rocking, with bootstrap intervals |
 | `tools/sidecam_tags.py`, `tools/sidecam_audit.py` | Calibration-only side camera with AprilTags: joint angles, pin-to-pin lengths, slew and ground-touch FK checks ([method and results](notes/IMU_FK_NOTES.md#side-camera-2026-10-21-imu-align-001-gentle-imu-align-002-aggressive)) |
 | `tools/fusion_replay.py` | Offline replay of the Pico's Fusion AHRS over recorded gyro/accel to compare settings before reflashing |
-| `tools/policy_probe.py` | Observation-only GR00T scaffold: inspect bundles, capture timestamped temporal IR/state inputs with arbitrary task text, and verify prebuilt AOT engines against their fixture; Python adapter, no actuator output ([runbook](notes/GROOT_INFERENCE_SCAFFOLD.md)) |
+| `tools/policy_probe.py` | Observation-only GR00T scaffold: inspect bundles, capture timestamped temporal IR/state inputs with arbitrary task text, and verify prebuilt AOT engines against their fixture; Python adapter, no actuator output ([runbook](notes/archive/GROOT_INFERENCE_SCAFFOLD.md)) |
 
 The default `kaivuri-control` mode reads real IMUs but **does not open I2C**. `--simulate-imu` gives a completely hardware-free control run. `--live-pwm` enables physical output and refuses simulated IMUs. Slew and tracks also require their own daemon flags. The pump requires an explicit command flag and an armed state.
 
@@ -35,7 +41,7 @@ Prediction horizon, execution FPS and inference refresh rate are separate settin
 
 The native recorder pairs camera `233522073919:2` (rotated 180°) with `141722076647:1`, runs teleoperation independently of its bounded disk writer, and exports committed takes to LeRobot 0.5.1/v3 after capture. See [recording instructions, controls and data fields](notes/RECORDING.md). Capture requires no LeRobot, Torch or Python loop.
 
-`kaivuri-mlp-collect` implements the [native MLP logging plan](notes/MLP_LOGGING_PLAN.md):
+`kaivuri-mlp-collect` implements the [native MLP logging plan](notes/archive/MLP_LOGGING_PLAN.md):
 100 Hz manual/excitation control, shared calibration/PWM/gamepad modules, direct
 live-by-default PWM and asynchronous `drive_log`/`imu_raw`/excitation output.
 It is a separate tool from the VLA recorder. See the
@@ -200,8 +206,8 @@ Jetson session on 2026-10-12: all three CTest checks and all five C++ OpenPI pol
 
 With servos and pump confirmed unpowered, PCA9685 neutral, bounded boom output, pump permission, second-producer rejection, timeout decay, emergency stop and owner-disconnect checks passed using real IMUs and register readback. Shutdown left calibrated neutral and pump minimum. This establishes the programmed register behavior; physical waveform, hydraulic motion and independent watchdog acceptance remain pending.
 
-Earlier Spark dry control measured **4.48 MiB RSS**; the process producing two synthetic IR streams measured **15.17 MiB RSS**, both stable across the sampled 20 seconds. See [the original validation](notes/VALIDATION.md).
+Earlier Spark dry control measured **4.48 MiB RSS**; the process producing two synthetic IR streams measured **15.17 MiB RSS**, both stable across the sampled 20 seconds. See [the original validation](notes/archive/VALIDATION.md).
 
-Start tomorrow with [the hardware runbook](notes/HARDWARE_RUNBOOK.md). The critical limitation is unchanged by the language choice: a PCA9685 keeps its last outputs after a controller crash or `SIGKILL`. Physical pump disable or a hardware watchdog is needed to cover that failure. Normal process shutdown and detected faults write calibrated neutral plus pump minimum.
+Start tomorrow with [the hardware runbook](notes/archive/HARDWARE_RUNBOOK.md). The critical limitation is unchanged by the language choice: a PCA9685 keeps its last outputs after a controller crash or `SIGKILL`. Physical pump disable or a hardware watchdog is needed to cover that failure. Normal process shutdown and detected faults write calibrated neutral plus pump minimum.
 
-Further details: [architecture and research](notes/ARCHITECTURE.md), [TRT integration contract](notes/PROTOCOL.md), [remaining work](notes/TODO.md).
+Further details: [architecture and research](notes/archive/ARCHITECTURE.md), [TRT integration contract](notes/PROTOCOL.md), [remaining work](notes/TODO.md).

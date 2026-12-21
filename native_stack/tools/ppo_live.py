@@ -13,6 +13,9 @@ tracks stay neutral.
 --mode gamepad: the left stick moves the edge target in X (right = away from the cabin) and Z (up);
 the triggers turn the bucket (right = curl in, left = open). Sticks released holds the pose.
 
+X on the pad switches between the policy and the sim-tuned joint PID (--pid-gains, 100 Hz on the IK
+solution of the same edge target), for comparison; ticks.csv column `pid` says which ran.
+
 A on the pad arms and starts (pump permission on); A or B, Ctrl+C, a lost pad or any limit below
 stops and disarms. Without a pad (--gamepad none) a circle starts by itself. Without --start-control,
 start `kaivuri-control` first; without --live it writes no PWM and the machine will not move.
@@ -35,7 +38,9 @@ import numpy as np
 
 import client
 from ppo_policy import Bundle, joint_state, wrap
-from vla_operator import ABS_RZ, ABS_X, ABS_Y, ABS_Z, BTN_A, BTN_B, Pad, find_pad
+import yaml
+
+from vla_operator import ABS_RZ, ABS_X, ABS_Y, ABS_Z, BTN_A, BTN_B, BTN_X, Pad, find_pad
 
 NATIVE = Path(__file__).resolve().parents[1]
 KP = 3.0             # position loop outside the policy [1/s], as in training playback and the RA-L paper
@@ -43,11 +48,37 @@ LEASH = (0.015, 0.1)  # gamepad target ahead of the measured edge at most this f
 FIELDS = ("t_s", "tick", *(f"{n}_{j}" for n in ("q", "v") for j in ("boom", "arm", "bucket", "pitch")),
           *(f"{n}_{j}" for n in ("pose", "target", "feedforward", "admitted") for j in ("x", "z", "angle")),
           *(f"{n}_{j}" for n in ("valve", "applied") for j in ("boom", "arm", "bucket")),
-          "error_mm", "angle_error_deg", "compute_ms")
+          "error_mm", "angle_error_deg", "pid", "compute_ms")
 
 
 class Stop(Exception):
     """The run ends: disarm and report why."""
+
+
+class Pid:
+    """A `pid:` gains file's boom/arm/bucket PID, as kaivuri-pid-collect's: D on measurement (tau 0.1 s),
+    integral bounded to the output and held while saturated. Positive output raises the joint angle."""
+
+    def __init__(self, path):
+        gains = yaml.safe_load(Path(path).read_text())["pid"]
+        self.kp, self.ki, self.kd = (np.array([gains[f"joint{i}"][k] for i in (1, 2, 3)], float) for k in ("kp", "ki", "kd"))
+        self.reset()
+
+    def reset(self):
+        self.integral, self.derivative, self.last = np.zeros(3), np.zeros(3), None
+
+    def __call__(self, setpoint, measured, dt):
+        error = setpoint - measured
+        raw = np.zeros(3) if self.last is None else (self.last - measured) / dt
+        self.derivative += dt / (0.1 + dt) * (raw - self.derivative)
+        bound = np.divide(1.0, self.ki, out=np.full(3, np.inf), where=self.ki > 0)
+        tentative = np.clip(self.integral + error * dt, -bound, bound)
+        unsaturated = self.kp * error + self.ki * tentative + self.kd * self.derivative
+        output = np.clip(unsaturated, -1.0, 1.0)
+        held = (output != unsaturated) & (np.sign(unsaturated) == np.sign(error))
+        self.integral = np.where(held, self.integral, tentative)
+        self.last = measured.copy()
+        return output
 
 
 class Circle:
@@ -117,6 +148,11 @@ def summarize(rows, outcome, missed):
             angle_max_deg=round(float(np.abs(r[:, col("angle_error_deg")]).max()), 2),
             valve_travel_per_s=round(float(np.abs(np.diff(valves, axis=0)).sum() / (r[-1, 0] - r[0, 0])), 2),
             compute_max_ms=round(float(r[:, col("compute_ms")].max()), 2))
+        for name, on in (("policy", 0), ("pid", 1)):
+            part = r[r[:, col("pid")] == on]
+            if len(part):
+                summary[f"{name}_s"] = round(len(part) * 0.01, 1)
+                summary[f"{name}_rmse_mm"] = round(float(np.sqrt(np.mean(part[:, col("error_mm")] ** 2))), 2)
     return summary
 
 
@@ -129,6 +165,7 @@ def run(a, control=None, pad=None):
     cfg, dec, margin = bundle.settings, bundle.settings["decimation"], bundle.settings["joint_margin"] / 2
     dt = cfg["dt"] * dec
     procs, rows, missed, outcome = [], [], 0, "error"
+    pid, pid_on, joint_goal = Pid(a.pid_gains), False, None
     try:
         if a.start_control:
             Path(a.socket).parent.mkdir(mode=0o700, exist_ok=True)
@@ -160,7 +197,7 @@ def run(a, control=None, pad=None):
                 raise Stop("IMUs unhealthy")
             gap = 1 if last_tick is None else st["ticks"] - last_tick
             last_tick = st["ticks"]
-            if not 1 <= gap <= 5:
+            if not 1 <= gap <= (5 if phase == "run" else 50):   # the circle check on A takes ~40 ms
                 raise Stop(f"lost {gap - 1} controller ticks")
             missed += (gap - 1) * (phase == "run")
             q, v = joint_state(st["imu_quat_wxyz"], st["imu_gyro_dps"], bundle.sensors)
@@ -195,6 +232,11 @@ def run(a, control=None, pad=None):
                 if BTN_A in pressed or BTN_B in pressed:
                     outcome = "stopped by the operator"
                     break
+                if BTN_X in pressed:
+                    pid_on = not pid_on
+                    pid.reset()
+                    joint_goal = bundle.kin.inverse(target[None], q, margin)[0][0, :3]
+                    print(f"t {t:5.1f} s  now {'PID' if pid_on else 'policy'}", flush=True)
                 if not bundle.kin.valid(q[None], margin)[0]:
                     raise Stop("joint limit or self-collision margin reached")
                 if np.abs(v[:3]).max() > cfg["velocity_limit"]:
@@ -208,17 +250,23 @@ def run(a, control=None, pad=None):
                         feedforward = stick_reference(pad, target, pose, a, dt)
                     error = target - pose
                     error[2] = wrap(error[2])
-                    valves, admitted = bundle.act(feedforward + KP * error, future)
-                error = np.r_[np.linalg.norm(target[:2] - pose[:2]) * 1e3, math.degrees(wrap(target[2] - pose[2]))]
+                    if pid_on:
+                        joint_goal = bundle.kin.inverse(target[None], q, margin)[0][0, :3]
+                        admitted = np.zeros(3)
+                    else:
+                        valves, admitted = bundle.act(feedforward + KP * error, future)
+                if pid_on:   # every 100 Hz tick, the rate its gains were tuned at
+                    valves = pid(joint_goal, q[:3], cfg["dt"] * gap)
+                error =np.r_[np.linalg.norm(target[:2] - pose[:2]) * 1e3, math.degrees(wrap(target[2] - pose[2]))]
                 if error[0] > a.max_error_mm or abs(error[1]) > 10:
                     raise Stop(f"tracking error {error[0]:.1f} mm, {error[1]:.1f} deg")
                 if circle and t >= circle.duration:
                     outcome = "finished"
                     break
                 row = (t, st["ticks"], *q, *v, *pose, *target, *feedforward, *admitted, *valves,
-                       *st["applied_action"][1:4], *error)
+                       *st["applied_action"][1:4], *error, int(pid_on))
                 if k % 100 == 0:
-                    print(f"t {t:5.1f} s  error {error[0]:5.1f} mm {error[1]:5.1f} deg  valves "
+                    print(f"t {t:5.1f} s  {'PID   ' if pid_on else 'policy'}  error {error[0]:5.1f} mm {error[1]:5.1f} deg  valves "
                           + " ".join(f"{u:+.2f}" for u in valves), flush=True)
             if phase != "wait":
                 arm = client.ARM if phase == "arming" else 0
@@ -279,6 +327,7 @@ def main():
     s.add_argument("--direction", choices=("ccw", "cw"), default="ccw")
     s.add_argument("--cycles", type=int, default=1)
     s.add_argument("--pitch-rate", type=float, default=0.2, help="gamepad: full-trigger bucket rate [rad/s]")
+    s.add_argument("--pid-gains", default=str(NATIVE / "config/pid_tuned.yaml"), help="X toggles to this PID ('pid:' YAML)")
     s.add_argument("--no-limits", action="store_true", help="ignore the joint-limit and self-collision margins (manual operation)")
     s.add_argument("--max-error-mm", type=float, default=20)
     s.add_argument("--gamepad", default="auto", help="evdev path, 'auto' (first by-id joystick) or 'none'")

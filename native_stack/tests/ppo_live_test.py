@@ -12,7 +12,7 @@ sys.path.insert(0, str(NATIVE / "tools"))
 import client  # noqa: E402
 import ppo_live  # noqa: E402
 from ppo_policy import Bundle, joint_state  # noqa: E402
-from vla_operator import ABS_RZ, ABS_X, BTN_A  # noqa: E402
+from vla_operator import ABS_RZ, ABS_X, BTN_A, BTN_X  # noqa: E402
 
 BUNDLE = NATIVE / "ppo_bundles/controller_pivot"
 HOME = np.array([-0.5498, 1.2549, -0.7540, 0.0])
@@ -70,7 +70,8 @@ class Sticks:
 
 def args(**changes):
     values = dict(bundle=str(BUNDLE), mode="circle", radius_mm=50, speed_mm_s=20, direction="ccw", cycles=1,
-                  pitch_rate=0.2, max_error_mm=20, gamepad="none", out=None, socket=None, start_control=False, no_limits=False)
+                  pitch_rate=0.2, max_error_mm=20, gamepad="none", out=None, socket=None, start_control=False, no_limits=False,
+                  pid_gains=str(NATIVE / "config/pid_tuned.yaml"))
     return SimpleNamespace(**{**values, **changes})
 
 
@@ -91,6 +92,19 @@ moved = bundle.kin.pose_jacobian(plant.q[None])[0][0] - start
 assert result["outcome"] == "stopped by the operator", result
 turned = math.atan2(math.sin(moved[2]), math.cos(moved[2]))
 assert -0.07 < moved[0] < -0.03 and abs(moved[1]) < 0.01 and 0.3 < turned < 0.7, moved   # 20 mm/s in, 0.2 rad/s curl
+
+class PidSticks(Sticks):
+    """X a moment after A: the profile PID tracks the same stick target."""
+
+    def poll(self):
+        return super().poll() + ([BTN_X] if self.polls == 200 else [])
+
+
+plant = Plant(bundle)
+result = ppo_live.run(args(mode="gamepad"), control=plant, pad=PidSticks({ABS_X: -1.0}, 3))
+moved = bundle.kin.pose_jacobian(plant.q[None])[0][0] - start
+assert result["outcome"] == "stopped by the operator" and result["pid_s"] > 2, result
+assert -0.07 < moved[0] < -0.03 and abs(moved[1]) < 0.01 and result["pid_rmse_mm"] < 20, (moved, result)
 
 plant = Plant(bundle, response=0.0)   # valves that do nothing: the tracking-error stop must disarm
 result = ppo_live.run(args(speed_mm_s=40, max_error_mm=10), control=plant)

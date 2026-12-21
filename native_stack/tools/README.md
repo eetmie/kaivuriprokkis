@@ -9,7 +9,7 @@ notes and recorded provenance use these paths. The height maps are in `../height
 | | |
 | --- | --- |
 | `record_native.py` | controller + dual-IR camera + recorder (teleop episodes; `--depth heightmaps` adds the 5 Hz maps) |
-| `vla_live.py` (`vla_observe.py`, `vla_operator.py`, `vla_groot.py`, `vla_pi05.py`) | drive with a VLA fine-tune (GR00T N1.7, pi0.5) |
+| `vla_live.py` (`vla_observe.py`, `vla_operator.py`, `vla_record.py`, `vla_groot.py`, `vla_pi05.py`) | drive with a VLA fine-tune (GR00T N1.7, pi0.5) |
 | `virtual_gamepad.py` | script an operator through `kaivuri-record`'s gamepad FIFO |
 | `sand_height_live.py` | live sand height beside a policy |
 | `view_native.py` | Rerun playback / live tail of an episode |

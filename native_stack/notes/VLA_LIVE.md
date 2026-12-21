@@ -7,6 +7,7 @@ picks the model; the observation, operator, supervisor, logging and CLI are shar
 | --- | --- |
 | `tools/vla_live.py` | CLI (`parity`, `run`), the inference loop, RTC prefix, summary |
 | `tools/vla_operator.py` | Xbox pad, task list, supervisor thread (arming, plan renewal, stop rules) |
+| `tools/vla_record.py` | `--log`: the whole run as a take in the native recorder's format |
 | `tools/vla_observe.py` | `--start-services`, coherent snapshot of both IR cameras + controller status |
 | `tools/vla_groot.py` | GR00T adapter: jetson-orin-nano-vla engines, min-max boundary, runtime prompts, RTC, frame history |
 | `tools/vla_pi05.py` | pi0.5 adapter: ctypes over `build/libkaivuri_pi05_runtime.so` (`src/pi05_capi.cpp`) |
@@ -31,13 +32,16 @@ $PY vla_live.py run --bundle ~/bundles/pi05-excavator-smoke9 \
 
 # ACT: cache defaults to ~/.cache/kaivuri-act/<bundle name>; the reference chunks are inside the bundle
 $PY vla_live.py run --bundle ~/bundles/act-v3_cabin_arm \
-  --start-services --live --enable-slew --save-frames --seconds 0 --out ~/act-live/A0_$(date +%H%M%S)
+  --start-services --live --enable-slew --log --seconds 0 --out ~/act-live/A0_$(date +%H%M%S)
 
 $PY vla_live.py parity --bundle BUNDLE [--fixtures PREPARED]
 ```
 
-`--save-frames` keeps the two frames of every inference in `frames.y8` (cam1 then cam2, 640x480 Y8, in the
-order of `chunks.jsonl`).
+`--log` saves the run as one take in `OUT/recording`, in the format of [RECORDING.md](RECORDING.md): both IR
+cameras at 30 FPS and the controller status at 100 Hz, from arming to Ctrl+C, model and manual driving alike
+(no depth). Each sample's `mode` says who drove. It takes 1.1 GB a minute; `pack_ir.py OUT/recording` makes the
+videos. The model's own plans are in `chunks.npy` and `chunks.jsonl`; their camera `seq` is the take's `sequence`.
+A recording error is printed and never stops the drive.
 
 Without `--live` nothing is sent to the controller (dry PWM with `--start-services`). With the pad
 the run starts in manual mode: A = model/manual, X = pump, B = success marker, D-pad = task.

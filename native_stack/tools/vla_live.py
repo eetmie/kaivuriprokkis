@@ -48,6 +48,7 @@ import numpy as np
 
 from vla_observe import HistoryFilling, Incoherent, Observer, frame_ns, start_services, stop_services
 from vla_operator import Pad, Supervisor, TaskList, find_pad, interp_rows
+from vla_record import Recorder
 
 HERE = Path(__file__).resolve().parent        # defaults below are this checkout's, never another's
 NATIVE = HERE.parent
@@ -191,6 +192,7 @@ def run_live(a) -> int:
     if out:
         (out / "run.json").write_text(json.dumps(identity, indent=1) + "\n")
     procs, tmp, sup, pad, tasks, status_conn, readers, pol = [], None, None, None, None, None, [], None
+    recorder = None
     chunks = collections.deque(maxlen=20_000)
     outcome = {"kind": "finished", "reason": "run finished"}
     rtc_on = False
@@ -228,7 +230,6 @@ def run_live(a) -> int:
         fps = float(a.fps or pol.fps)
         delay = RtcDelay(pol.rtc_max if rtc_on else 0, fps, a.rtc_margin_ms)
         log = open(out / "chunks.jsonl" if out else os.devnull, "w")
-        saved = open(out / "frames.y8", "wb") if a.save_frames else None   # cam1 then cam2 per chunk, 640x480 Y8
 
         def observe_retry(deadline_s=2.0):
             end = time.monotonic() + deadline_s
@@ -263,6 +264,11 @@ def run_live(a) -> int:
             sup.arm()
             sup.start()
             print(f"[vla] armed, {sup.mode.upper()} mode, pump ON", flush=True)
+        if a.log:
+            recorder = Recorder(out / "recording", client_mod, sock, cam_files, Path(a.build) / "libkaivuri_frames.so",
+                                sup, task=tasks.current()[1], bundle=Path(a.bundle).name)
+            recorder.start()
+            print(f"[rec] {recorder.path}", flush=True)
 
         def read_prompts():
             """Terminal lines become prompts: appended to the task list and selected."""
@@ -355,10 +361,6 @@ def run_live(a) -> int:
                    "row0": act[0].round(3).tolist(), "abs_max": np.abs(act).max(0).round(3).tolist(),
                    "timings_ms": {kk: round(v, 1) for kk, v in t.items()}, "accepted": accepted,
                    "reason": reason, "plan_id": pid, "pump": sup.pump if sup else None, "task": pol.task}
-            if saved:
-                for f in frames:
-                    saved.write(f.tobytes())
-                saved.flush()
             chunks.append(act)
             n += 1
             log.write(json.dumps(rec) + "\n")
@@ -410,6 +412,8 @@ def run_live(a) -> int:
                     raise RuntimeError("controller still armed 1 s after the disarm")
             step("final status", final_status)
             step("status close", status_conn.close)
+        if recorder:
+            step("recording", lambda: print("[rec]", json.dumps(recorder.finish(outcome["reason"])), flush=True))
         step("services", lambda: stop_services(procs))
         for r in readers:
             step("frame reader", r.close)
@@ -483,7 +487,9 @@ def main():
     s.add_argument("--seconds", type=float, default=30, help="0 = until Ctrl+C")
     s.add_argument("--rate-hz", type=float, help="inference starts per second, 0 = back to back (default: ACT "
                                                  "fps / replan_rows of the bundle, the others 0)")
-    s.add_argument("--save-frames", action="store_true", help="with --out: the frames of every inference in frames.y8")
+    s.add_argument("--log", action="store_true",
+                   help="with --out: both cameras, the controller status and who drove, as a native take in "
+                        "OUT/recording (1.1 GB a minute)")
     s.add_argument("--fps", type=float, help="plan row rate (default: the bundle's dataset fps)")
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--action-offset-ms", type=float, default=0)
@@ -527,8 +533,8 @@ def main():
         a.min_cosine = 0.999 if a.min_cosine is None else a.min_cosine
         a.max_abs = 0.02 if a.max_abs is None else a.max_abs
     if a.cmd == "run":
-        if a.save_frames and not a.out:
-            p.error("--save-frames needs --out")
+        if a.log and not a.out:
+            p.error("--log needs --out")
         return run_live(a)
     if a.kind == "pi05":
         import vla_pi05

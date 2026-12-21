@@ -5,7 +5,6 @@ loads a model or drives hardware. Keep --out outside real training datasets.
 """
 
 import argparse
-import csv
 import json
 from pathlib import Path
 import sys

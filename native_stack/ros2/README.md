@@ -100,7 +100,7 @@ git -C ~/sim-scratchpad-main sparse-checkout set assets/urdf   # only the shared
 mkdir -p ~/kp-ros-ws/src && cd ~/kp-ros-ws/src
 git clone https://github.com/eetmie/FastDEM.git && git -C FastDEM checkout 9958658722cf93487902c33dcc8d0c96f985c935
 git clone https://github.com/ANYbotics/grid_map.git && git -C grid_map checkout d9614992e36c66d3fe67d9125ca105a0a47676fe
-ln -s ~/kp-ros/native_stack/ros2/{depth_to_cloud_cpp,excavator_maps,kaivuri_bridge} .
+ln -s ~/kaivuriprokkis/native_stack/ros2/{depth_to_cloud_cpp,excavator_maps,kaivuri_bridge} .
 cd .. && colcon build --packages-up-to excavator_maps excavator_depth_to_cloud kaivuri_bridge \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 native_stack/ros2/run_robot.sh

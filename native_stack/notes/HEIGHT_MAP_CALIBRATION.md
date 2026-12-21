@@ -9,7 +9,7 @@ cabin view (pixels coloured by height above the ground), which needs only the ca
 Rerun files of every episode in `~/Desktop/flat-calib-001-rerun/`). Recorded from this branch's build:
 
 ```bash
-cd ~/kp-depth-close/native_stack
+cd ~/kaivuriprokkis/native_stack
 python3 tools/record_native.py --session ~/data_collection/native_sessions/flat-calib-001 [--resume] \
   --task "flat plane calibration" --resolution 640x480 --depth both --enable-slew \
   --depth-units-um 100 --cam1-disparity-shift 25 --cam2-disparity-shift 0 --max-episode-s 420 \
@@ -71,6 +71,6 @@ values) and the brick reads low in the wrist camera (check its footprint in Reru
    both cameras see one mound.
 3. Rerun `fit_mounts.py` with `--cabin-xy`/`--wrist-y`; if the box/mound heights still disagree between the cameras,
    add a yaw/xy refinement on the slewing stretch (heights of a static mound must not change with slew).
-4. Deploy `tilt_pivot_dist` (rebuild `kaivuri-control` in `~/kp-depth-close`, check with a tip touch while tipped).
+4. Deploy `tilt_pivot_dist` (rebuild `kaivuri-control`, check with a tip touch while tipped).
 5. Then the ROS side: `kaivuri_bridge.py` publishes depth + `camera_info` and reads `mounts.json`; FastDEM; compare
    its map with these numbers on a replay. Remove `sand_height.py calibrate`.

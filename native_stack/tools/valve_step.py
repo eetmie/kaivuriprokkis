@@ -32,7 +32,6 @@ import argparse
 import csv
 import json
 import math
-import subprocess
 import time
 from pathlib import Path
 
@@ -160,15 +159,7 @@ def run(a, control=None, pad=None, bundle=None):
     procs, rows, outcome = [], [], "error"
     try:
         if a.start_control:
-            Path(a.socket).parent.mkdir(mode=0o700, exist_ok=True)
-            procs.append(subprocess.Popen(
-                [str(Path(a.build) / "kaivuri-control"), "--profile", a.profile, "--safety", a.safety, "--socket",
-                 a.socket, "--serial", a.serial, *(["--live-pwm"] if a.live else [])], start_new_session=True))
-            deadline = time.monotonic() + 10
-            while not Path(a.socket).exists():
-                if procs[0].poll() is not None or time.monotonic() > deadline:
-                    raise Stop("kaivuri-control did not start")
-                time.sleep(0.1)
+            client.start_control(a, procs)
         control = control or client.Client(a.socket)
         path = find_pad(a.gamepad) if pad is None else None
         pad = pad or (Pad(path) if path else None)
@@ -233,15 +224,14 @@ def run(a, control=None, pad=None, bundle=None):
                 rows.append((k / 100, st["ticks"], label, *u, *st["applied_action"][1:4], *link,
                              *np.degrees(q[:3]), *np.degrees(v[:3]), st.get("imu_sequence", -1),
                              st.get("imu_device_us", -1), (time.perf_counter() - began) * 1e3))
-    except Stop as stop:
+    except (Stop, RuntimeError, OSError) as stop:   # also a lost pad or controller: the run so far is kept
         outcome = str(stop)
     except KeyboardInterrupt:
         outcome = "interrupted"
     finally:
         try:
             if control is not None:
-                control.send(client.DISARM)
-                control.close()
+                client.release(control)
         finally:
             client.stop(procs)
     print(f"Outcome: {outcome}", flush=True)
@@ -377,6 +367,8 @@ def main():
             and all(0 < x and x + a.moving_step <= 0.8 for x in a.moving_from)):
         parser.error("bounds: joints from boom,arm,bucket; amplitudes in (0, 0.8]; 1..30 repeats; on 0.1..1.5 s; "
                      "rest 0.5..5 s; base 0.3..2 s; moving step (0, 0.4]; moving from + step <= 0.8")
+    if a.out and Path(a.out).exists():   # refuse now: the run is only written at its end
+        parser.error(f"--out {a.out} already exists")
     raise SystemExit(0 if run(a)["outcome"] in ("finished", "stopped by the operator") else 1)
 
 

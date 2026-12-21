@@ -6,6 +6,7 @@ import socket
 import struct
 import subprocess
 import time
+from pathlib import Path
 
 HEADER = struct.Struct("<4sHHIQQIfQQ")
 DRIVE, DISARM, ESTOP, STATUS = 1, 2, 3, 4
@@ -34,6 +35,8 @@ class Client:
     def status(self):
         self.send(STATUS)
         data, _, flags, _ = self.socket.recvmsg(8192)
+        if not data:
+            raise ConnectionError("the controller closed the connection")
         if flags & socket.MSG_TRUNC:
             raise RuntimeError("native status reply exceeds the 8192-byte receive buffer")
         return json.loads(data)
@@ -58,6 +61,40 @@ class Client:
 
     def __exit__(self, *_):
         self.close()
+
+
+def start_control(a, processes, timeout=10):
+    """Start kaivuri-control from a runner's options (build, profile, safety, socket, serial, live) and wait for
+    its socket. The process joins `processes` at once, so stop() also covers a failed start. A socket another
+    controller answers on is refused: its PWM may be live when this run asked for dry."""
+    path = Path(a.socket)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        Client(path).close()
+    except (FileNotFoundError, ConnectionRefusedError):
+        path.unlink(missing_ok=True)   # left by a killed controller; ours must create its own
+    else:
+        raise RuntimeError(f"a controller is already running on {path}; stop it, or drop --start-control to use it")
+    process = subprocess.Popen(
+        [str(Path(a.build) / "kaivuri-control"), "--profile", a.profile, "--safety", a.safety, "--socket", str(path),
+         "--serial", a.serial, *(["--live-pwm"] if a.live else [])], start_new_session=True)
+    processes.append(process)
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        if process.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError("kaivuri-control did not start (its message is above)")
+        time.sleep(0.1)
+
+
+def release(control):
+    """Disarm and disconnect. A controller that is already gone is no error: it writes neutral when it stops,
+    and the caller still has a run to save."""
+    try:
+        control.send(DISARM)
+    except OSError:
+        pass
+    finally:
+        control.close()
 
 
 def stop(processes, timeout=10):

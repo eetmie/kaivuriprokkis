@@ -2,6 +2,7 @@
 circle and stick commands on an ideal plant, and the stops disarm. No devices."""
 import math
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -109,6 +110,60 @@ assert -0.07 < moved[0] < -0.03 and abs(moved[1]) < 0.01 and result["pid_rmse_mm
 plant = Plant(bundle, response=0.0)   # valves that do nothing: the tracking-error stop must disarm
 result = ppo_live.run(args(speed_mm_s=40, max_error_mm=10), control=plant)
 assert result["outcome"].startswith("tracking error") and plant.sent[-1] == client.DISARM, result
+
+
+class DyingPlant(Plant):
+    """The controller goes away three seconds into the run."""
+
+    def status(self):
+        if self.ticks > 500:
+            raise ConnectionError("the controller closed the connection")
+        return super().status()
+
+
+with tempfile.TemporaryDirectory() as tmp:   # the run so far is still written
+    out = Path(tmp) / "run"
+    result = ppo_live.run(args(out=str(out)), control=DyingPlant(bundle))
+    assert result["outcome"] == "the controller closed the connection" and result["ticks"] > 100, result
+    assert len((out / "ticks.csv").read_text().splitlines()) == result["ticks"] + 1
+
+# start_control: a stand-in kaivuri-control that listens on the socket it is given.
+FAKE = """#!/usr/bin/env python3
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+s.bind(sys.argv[sys.argv.index("--socket") + 1])
+s.listen()
+time.sleep(30)
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    exe, sock = Path(tmp) / "kaivuri-control", Path(tmp) / "run/control.sock"
+    exe.write_text(FAKE)
+    exe.chmod(0o755)
+    options = SimpleNamespace(build=tmp, profile="p", safety="s", socket=str(sock), serial="tty", live=False)
+    procs = []
+    try:
+        client.start_control(options, procs)
+        assert len(procs) == 1 and "--live-pwm" not in procs[0].args
+        try:   # a second one must not attach to the first, whose PWM may be live
+            client.start_control(options, procs)
+            raise AssertionError("attached to a running controller")
+        except RuntimeError as error:
+            assert "already running" in str(error) and len(procs) == 1
+        procs[0].kill()
+        procs[0].wait()
+        assert sock.exists()   # left behind; the next start replaces it
+        options.live = True
+        client.start_control(options, procs)
+        assert len(procs) == 2 and procs[1].poll() is None and "--live-pwm" in procs[1].args
+    finally:
+        client.stop(procs)
+    sock.unlink()
+    exe.write_text("#!/bin/sh\nexit 1\n")
+    try:
+        client.start_control(options, [])
+        raise AssertionError("a controller that exits is an error")
+    except RuntimeError as error:
+        assert "did not start" in str(error)
 print("ppo_live ok")
 
 # Released sticks pull the target onto the measured pose; held sticks still move it.

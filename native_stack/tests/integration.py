@@ -1,5 +1,4 @@
 """Linux process/IPC tests. Uses dry PWM and simulated or PTY IMUs, never hardware."""
-import json
 import math
 import os
 from pathlib import Path
@@ -74,6 +73,7 @@ def check_kinematic_status(status):
     assert status["fk_upper_xz_m"] == [status["fk_upper_xyz_m"][0], status["fk_upper_xyz_m"][2]]
     # Level base = cabin tilt applied about the ground origin to the slewed carriage chain.
     assert status["fk_cabin_tilt"] is True and status["fk_link_roll"] is False
+    assert status["fk_tilt_pivot_m"] == .16   # the profile's; the ROS bridge and maps rely on it
     assert len(status["link_roll_rad"]) == 4 and status["link_roll_rad"][0] == 0
     tilt, yaw = status["cabin_tilt_quat_wxyz"], status["slew_yaw_rad"]
     x, y, z = status["fk_upper_xyz_m"]

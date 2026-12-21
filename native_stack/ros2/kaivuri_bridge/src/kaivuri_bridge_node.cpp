@@ -382,6 +382,7 @@ class Bridge : public rclcpp::Node {
 
     // world (the native level base: ground origin, z up) -> URDF lower_carriage from the measured chassis tilt. As
     // heightmaps/mapper.pose_at: the machine tips about the track end on the low side, track_pivot_m off the slew axis.
+    // A controller whose FK already does that (fk_tilt_pivot_m above 0) needs no shift here.
     void publish_chassis(const YAML::Node &s, const rclcpp::Time &stamp) {
         const auto tilt = s["cabin_tilt_quat_wxyz"], joints = s["fk_joint_xyz_m"];
         if (!flag(s, "fk_valid") || !tilt.IsSequence() || !joints.IsSequence())
@@ -389,7 +390,8 @@ class Bridge : public rclcpp::Node {
         const double w = tilt[0].as<double>(), x = tilt[1].as<double>(), y = tilt[2].as<double>(),
                      z = tilt[3].as<double>();
         const Eigen::Matrix3d R = Eigen::Quaterniond(w, x, y, z).toRotationMatrix();
-        const double end = R(2, 0) > 0 ? -track_pivot_ : track_pivot_;
+        const double pivot = s["fk_tilt_pivot_m"].as<double>(0.) > 0 ? 0. : track_pivot_;
+        const double end = R(2, 0) > 0 ? -pivot : pivot;
         const Eigen::Vector3d slew(joints[0][0].as<double>(), joints[0][1].as<double>(), joints[0][2].as<double>());
         // fk_joint_xyz_m[0] is the slew origin; lower_carriage sits kCabinShift below it.
         const Eigen::Vector3d t = slew - R * kCabinShift + end * (Eigen::Vector3d::UnitX() - R.col(0));
@@ -450,7 +452,7 @@ class Bridge : public rclcpp::Node {
     std::vector<IrCamera> ir_;
     std::vector<DepthCamera> depth_;
     std::array<double, 4> lo_, hi_, sign_, command_sign_;
-    double track_pivot_ = 0.; // shortcut: always the calibration's, as the Python (see its note)
+    double track_pivot_ = 0.; // the calibration's, for a controller whose FK lacks it
     bool commands_ = false, pump_ = false, running_ = false;
     int episode_ = 0;
     std::string task_, state_, problem_; // state_ "": unknown or IMU unhealthy; problem_ "": none

@@ -1,6 +1,6 @@
 """vla_live.py and its modules without hardware or GPU: GR00T raw-output gate, RTC prefix/feeds, frame history,
 supervisor stops and cleanup, observation coherence, partial service start, pad drain before arming, the
-pi0.5 adapter's output checks and the CLI's model selection. In-memory fakes only.
+pi0.5 and ACT adapters' checks and the CLI's model selection. In-memory fakes only.
 
     python tests/vla_live_test.py native_stack
 """
@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 
@@ -20,7 +21,10 @@ import vla_groot as vg  # noqa: E402
 import vla_live as vl  # noqa: E402
 import vla_observe as vob  # noqa: E402
 import vla_operator as vo  # noqa: E402
+import vla_act  # noqa: E402
 import vla_pi05  # noqa: E402
+import vla_record  # noqa: E402
+import export_episodes  # noqa: E402
 
 CONTRACT = {"embodiment": "new_embodiment", "clip_state": True,
             "state": {"joints": {"min": [-50.0, 44.0, -120.0], "max": [-10.0, 124.0, 19.0]}},
@@ -368,18 +372,107 @@ raises(lambda: m.step(y8, status, np.zeros(5, np.float32), {}), "noise")
 raises(lambda: m.set_prompt("dig a hole"), "exported tasks")
 assert m.set_prompt("rock") == 31 and m.task == "rock"
 
+# ── ACT adapter: offsets, signs, camera order, clamping, output checks ──
+
+ACT = {"images": {n: {"height": 240, "width": 320, "scale": 1 / 255} for n in ("cabin", "arm")}, "chunk": 5,
+       "state": {"joints": ["lift", "tilt", "scoop"], "unit": "rad", "offset": [0.0, -0.02813, 0.00355]},
+       "action": {"joints": ["slew", "lift", "tilt", "scoop"], "sign": [1, -1, -1, 1], "clip": 1.0}}
+
+
+def act_model(out):
+    m = object.__new__(vla_act.Model)
+    m.boundary, m.fed = vla_act.Boundary(ACT), []
+    m.engines = SimpleNamespace(run=lambda name, feeds: m.fed.append(feeds) or {"actions": np.asarray(out, np.float32)})
+    return m
+
+
+chunk = np.tile(np.array([0.5, 0.4, -0.3, 1.5], np.float32), (1, 5, 1))
+m = act_model(chunk)
+arm, cabin = np.full((480, 640), 51, np.uint8), np.full((480, 640), 255, np.uint8)
+t = {}
+valves, deg = m.step([arm, cabin], {"angles_rad": [9.0, -0.5, 1.0, -1.0]}, None, t)    # cam1 = arm, cam2 = cabin
+fed = m.fed[0]
+assert np.allclose(valves, [[0.5, -0.4, 0.3, 1.0]] * 5) and t["clamped"] == 5
+assert np.allclose(fed["state"], [[-0.5, 1.0 - 0.02813, -1.0 + 0.00355]]) and fed["state"].dtype == np.float32
+assert fed["arm"].shape == (1, 1, 240, 320) and np.allclose(fed["arm"], 0.2) and np.allclose(fed["cabin"], 1.0)
+assert np.allclose(deg, np.rad2deg(fed["state"][0]), atol=1e-4)
+raises(lambda: act_model(chunk * np.nan).step([arm, cabin], {"angles_rad": [0] * 4}, None, {}), "non-finite")
+raises(lambda: act_model(chunk[:, :3]).step([arm, cabin], {"angles_rad": [0] * 4}, None, {}), "shape")
+raises(lambda: m.step([arm, cabin], {"angles_rad": [0] * 3}, None, {}), "four finite")
+raises(lambda: m.step([arm[:, :600], cabin], {"angles_rad": [0] * 4}, None, {}), "does not fit")
+raises(lambda: vla_act.Boundary({**ACT, "state": {**ACT["state"], "joints": ["slew", "lift", "tilt"]}}), "lift, tilt")
+
+# ── recording: a native take that the export accepts, with who drove in every sample ──
+
+
+class FakeReader:
+    """One camera: a new 4x2 frame every 1/30 s, its sequence number in every pixel."""
+
+    def __init__(self, path, library):
+        self.start = time.monotonic_ns()
+
+    def read(self):
+        n = int((time.monotonic_ns() - self.start) * 30 / 1e9) + 1
+        m = vla_record.Metadata(sequence=n, host_monotonic_ns=self.start + int(n * 1e9 / 30), width=4, height=2,
+                                stride=4, pixel_bytes=8)
+        return m, memoryview(bytes([n % 256] * 8))
+
+    def close(self):
+        pass
+
+
+state = {"state": "armed", "fk_valid": True, "imu_healthy": True, "applied_action": [0.0] * 6, "enable_slew": True,
+         "enable_tracks": False, "live_pwm": False, "simulated_imu": False}
+record_client = SimpleNamespace(Client=lambda path: SimpleNamespace(status=lambda: dict(state), close=lambda: None))
+driver = object.__new__(vo.Supervisor)
+driver.lock, driver.mode, driver.plan, driver.slew, driver.fps = threading.Lock(), "manual", None, True, 30.0
+driver.control, driver.pad = SimpleNamespace(sequence=7), SimpleNamespace(action=lambda slew: (0.0, 0.25, 0, 0, 0, 0))
+vla_record.FrameReader = FakeReader
+with tempfile.TemporaryDirectory() as tmp:
+    r = vla_record.Recorder(Path(tmp) / "rec", record_client, "sock", ["a", "b"], "lib", driver, task="dig", bundle="b")
+    r.start()
+    time.sleep(0.4)
+    driver.plan = (np.tile(np.float32([0, 0.5, 0, 0, 0, 0]), (50, 1)), time.monotonic_ns(), 0, 1)
+    driver.mode = "model"
+    time.sleep(0.4)
+    state["state"] = "disarmed"                      # the take ends by itself here
+    r.join(1)
+    assert not r.is_alive()
+    done = r.finish("Ctrl+C")
+    session, (take,) = export_episodes.load_session(Path(tmp) / "rec")
+    shape, count, hz = export_episodes.validate_episode(take, session)
+    assert done == {"path": str(take), "frames": count} and 20 <= count <= 26 and session["task"] == "dig"
+    rows = list(export_episodes.samples(take))
+    assert [m for m in dict.fromkeys(row["mode"] for row in rows)] == ["manual", "model"]
+    assert all(row["requested_action"][1] == {"manual": 0.25, "model": 0.5}[row["mode"]] for row in rows)
+    pixels = np.fromfile(take / "cam2.y8", np.uint8).reshape(count, 8)
+    assert (pixels[:, 0] == [row["cam2"]["sequence"] for row in rows if "frame_index" in row]).all()
+    assert len(rows) > 60
+
+    state["state"] = "armed"
+    r = vla_record.Recorder(Path(tmp) / "bad", record_client, "sock", ["a", "b"], "lib", driver)
+    r.readers[0].read = lambda: 1 / 0                # a failure ends the recording only
+    r.start()
+    r.join(1)
+    done = r.finish("x")
+    assert "ZeroDivision" in done["error"] and done["path"].endswith(".partial")
+
 # ── CLI: the bundle picks the model; model-specific flags are refused for the other one ──
 
 with tempfile.TemporaryDirectory() as tmp:
-    pb, gb, other = Path(tmp) / "pi", Path(tmp) / "gr", Path(tmp) / "x"
-    for d, b in ((pb, {"policy": "pi05_openpi_state"}),
+    pb, gb, ab, other = Path(tmp) / "pi", Path(tmp) / "gr", Path(tmp) / "ac", Path(tmp) / "x"
+    for d, b in ((ab, {"policy": "act_excavator"}),
+                 (pb, {"policy": "pi05_openpi_state"}),
                  (gb, {"embodiment": "new_embodiment", "video_delta_indices": [0]}), (other, {"policy": "act"})):
         d.mkdir()
         (d / "bundle.json").write_text(__import__("json").dumps(b))
     assert vl.bundle_kind(pb) == "pi05" and vl.bundle_kind(gb) == "groot"
-    raises(lambda: vl.bundle_kind(other), "neither")
+    raises(lambda: vl.bundle_kind(other), "not a pi05")
+    assert vl.bundle_kind(ab) == "act"
     for argv, text in ((["run", "--bundle", str(gb), "--fixtures", tmp], "for pi0.5"),
                        (["parity", "--bundle", str(pb), "--contract", "c.json"], "for GR00T"),
+                       (["run", "--bundle", str(ab), "--fixtures", tmp], "not for ACT"),
+                       (["run", "--bundle", str(ab), "--log"], "needs --out"),
                        (["run", "--bundle", str(gb), "--task", " "], "--task is empty")):
         sys.argv = ["vla_live.py", *argv]
         try:

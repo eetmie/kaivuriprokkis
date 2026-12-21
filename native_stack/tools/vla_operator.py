@@ -223,6 +223,13 @@ class Supervisor(threading.Thread):
         with self.lock:
             return None if self.plan is None else (self.plan[0], self.plan[1], self.plan[3])
 
+    def requested(self, now):
+        """What is asked of the controller at `now`: the sticks, or the running plan's row."""
+        if self.mode == "manual":
+            return self.pad.action(self.slew)
+        plan = self.running_plan()
+        return interp_rows(plan[0], (now - plan[1]) * self.fps / 1e9).tolist() if plan else [0.0] * 6
+
     def offer(self, rows: np.ndarray, t0_ns: int, obs_ns: int):
         """-> (accepted, reason, plan id)."""
         with self.lock:

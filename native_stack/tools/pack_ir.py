@@ -10,17 +10,18 @@ An episode already packed with the right frame count is skipped; a partial or st
 """
 
 import argparse
-import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
+from export_episodes import frame_rows
+
 SUFFIX = ".ir.av1.mkv"
 
 
-def frame_size(session, camera):
-    info = json.loads((session / f"{camera}.depth.json").read_text())["ir_intrinsics"]
+def frame_size(episode, camera):
+    info = next(frame_rows(episode))[camera]
     return info["height"], info["width"]
 
 
@@ -65,7 +66,7 @@ def main():
     parser.add_argument("session", type=Path)
     parser.add_argument("--threads", type=int, default=3, help="encoder threads per camera (cameras run in parallel)")
     args = parser.parse_args()
-    jobs = [(raw, frame_size(args.session, raw.stem))
+    jobs = [(raw, frame_size(raw.parent, raw.stem))
             for raw in sorted(args.session.glob("episode-*.ready/cam*.y8"))]
     if not jobs:
         parser.error(f"no episode-*.ready/cam*.y8 in {args.session}")

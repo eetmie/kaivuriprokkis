@@ -69,7 +69,8 @@ int main(int argc, char **argv) {
         std::array<char, 1024> command_buffer{};
         size_t command_used = 0;
         std::cout << "MLP collector: 100 Hz, PWM " << (o.dry ? "DRY" : "LIVE") << ", seed "
-                  << o.excitation.seed << "; A=record B=excitation X=pump Y=reload D-pad=target\n"
+                  << (o.fixed_seed ? std::to_string(o.excitation.seed) : "new per recording")
+                  << "; A=record B=excitation X=pump Y=reload D-pad=target\n"
                   << std::flush;
         std::array<uint8_t, 8192> bytes{};
         auto finish = [&](bool complete) {
@@ -205,7 +206,10 @@ int main(int argc, char **argv) {
                     excitation->select(target_masks[(int(index) + target_step + count) % count],
                                        now);
                 }
-                if (reload && !capture.recording && writer->state() == WriterState::Idle) {
+                if (reload && (capture.recording || writer->state() != WriterState::Idle))
+                    std::cout << "[MLP] Not reloaded: a recording is running or still being saved\n"
+                              << std::flush;
+                else if (reload) {
                     pwm->neutral();
                     pump = false;
                     // Load and validate before tearing anything down.
@@ -319,12 +323,16 @@ int main(int argc, char **argv) {
             finish(!capture.failed);
             writer->shutdown();
         } catch (...) {
+            // A failed reload leaves pwm or writer empty.
             try {
-                pwm->neutral();
+                if (pwm)
+                    pwm->neutral();
             } catch (...) {
             }
-            finish(false);
-            writer->shutdown();
+            if (writer) {
+                finish(false);
+                writer->shutdown();
+            }
             throw;
         }
         std::cout << "[MLP] Finished: ticks=" << tick << " missed=" << missed

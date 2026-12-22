@@ -20,6 +20,7 @@ rates, control and servo configs) are the profile in `../configuration_files/pro
 | `kaivuri-record` | C++ gamepad teleoperation, bounded dual-IR Y8 episode spool and full FK/IMU/action snapshots; offline LeRobot v3 export |
 | `kaivuri-mlp-collect` | Separate 100 Hz actuator collector: manual/excitation control, direct PWM, every accepted raw IMU packet and bounded asynchronous CSV writer |
 | `kaivuri-pid-collect` | Independent 100 Hz randomized IK/PID collector, guarded arm commands, manual takeover and committed PID sidecars; initial powered acceptance pending |
+| `kaivuri-policy-collect` | The trained valve controller with the same recorder: sticks, circles and lines, PID for comparison ([how to drive](notes/POLICY_COLLECTION.md)) |
 | `tools/client.py` | Status, disarm, emergency stop, bounded bench exercise; reusable IPC client for later TRT integration |
 | `tools/frame_reader.py` | Coherent Y8 snapshot through the native C ABI; rejects stale frames |
 | `tools/measure.py` | Per-process RSS, PSS, swap, CPU; no model or hardware imports |

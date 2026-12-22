@@ -79,6 +79,7 @@ class Args {
     std::string flag_;
 };
 
+std::string read_file(const std::filesystem::path &path);
 std::string sha256_hex(const void *data, size_t bytes);
 std::string sha256_file(const std::filesystem::path &path);
 // JSON string literal with quotes and escapes.

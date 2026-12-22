@@ -135,6 +135,11 @@ static std::string hex(const unsigned char *digest, unsigned length) {
     }
     return out;
 }
+std::string read_file(const std::filesystem::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    require(bool(input), "cannot read " + path.string());
+    return std::string(std::istreambuf_iterator<char>(input), {});
+}
 std::string sha256_hex(const void *data, size_t bytes) {
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned length = 0;

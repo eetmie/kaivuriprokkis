@@ -1,0 +1,228 @@
+{
+ "format": "hydraulic-controller-v1",
+ "checkpoint_sha256": "6edd9a6c8fb08dc571fbd53d5713bd2b765c750466b0d7662d1f06a6a4e89b33",
+ "binary_sha256": "2462ebfc95cce4a0169fad4a91d54002810f810d416c49a532901e14005f1d7b",
+ "model_files": {
+  "model_meta.json": "d3943416a5faa8156c48f1f34fa044283b40f3b05c8acbdd047a1e94b5a54e96",
+  "mlp_state_dict.pt": "33dc0a10f96c283d36cc6e3e03c5a1920af16627cc223b8a8e3a6114546d658b",
+  "x_mean.npy": "1a3252e71d0af3b2f92f413b098b3d8a5e9cdd93b64bba915ec357f0ea677d02",
+  "x_std.npy": "f8169adee4d895c79045252c03cb9e327cea7c015b1350cc2c1544f8ef181a60",
+  "y_mean.npy": "e1039cbcac757f6ce402b01b4914faa7852f41d101586d402f90b2e51b9b67f9",
+  "y_std.npy": "1fd433a226fedf0c7f92a4c0124e687c02b32734f21383475880c19df7bbf023"
+ },
+ "sensors": {
+  "version": 1,
+  "roles": [
+   "base",
+   "boom",
+   "arm",
+   "bucket"
+  ],
+  "velocity_source": "aligned_y_child_minus_parent",
+  "software_filter": "none",
+  "sampling": "latest_complete_packet_not_after_tick",
+  "bias": "firmware_startup_correction_only",
+  "carriage_pitch_zero_rad": -0.004821687005460262,
+  "mount_pitch_rad": [
+   0.0,
+   0.241728109123881,
+   0.017453221928437734,
+   0.0
+  ]
+ },
+ "layers": 3,
+ "arrays": {
+  "weight0": {
+   "offset": 0,
+   "shape": [
+    128,
+    176
+   ]
+  },
+  "weight1": {
+   "offset": 22528,
+   "shape": [
+    128,
+    128
+   ]
+  },
+  "weight2": {
+   "offset": 38912,
+   "shape": [
+    3,
+    128
+   ]
+  },
+  "bias0": {
+   "offset": 39296,
+   "shape": [
+    128
+   ]
+  },
+  "bias1": {
+   "offset": 39424,
+   "shape": [
+    128
+   ]
+  },
+  "bias2": {
+   "offset": 39552,
+   "shape": [
+    3
+   ]
+  },
+  "input_mean": {
+   "offset": 39555,
+   "shape": [
+    176
+   ]
+  },
+  "input_scale": {
+   "offset": 39731,
+   "shape": [
+    176
+   ]
+  },
+  "case_q": {
+   "offset": 39907,
+   "shape": [
+    64,
+    4
+   ]
+  },
+  "case_rates": {
+   "offset": 40163,
+   "shape": [
+    64,
+    41,
+    4
+   ]
+  },
+  "case_sent": {
+   "offset": 50659,
+   "shape": [
+    64,
+    61,
+    3
+   ]
+  },
+  "case_twist": {
+   "offset": 62371,
+   "shape": [
+    64,
+    3
+   ]
+  },
+  "case_gap": {
+   "offset": 62563,
+   "shape": [
+    64,
+    3
+   ]
+  },
+  "case_ahead": {
+   "offset": 62755,
+   "shape": [
+    64,
+    4,
+    3
+   ]
+  },
+  "case_pose": {
+   "offset": 63523,
+   "shape": [
+    64,
+    3
+   ]
+  },
+  "case_valves": {
+   "offset": 63715,
+   "shape": [
+    64,
+    3
+   ]
+  }
+ },
+ "floats": 63907,
+ "collision_cells": 96,
+ "geometry": {
+  "base": [
+   0.0,
+   0.0
+  ],
+  "links": [
+   [
+    0.01650003343820572,
+    0.07850001752376556
+   ],
+   [
+    0.46799996495246887,
+    -1.3738755910708278e-08
+   ],
+   [
+    0.2399049997329712,
+    -0.006751418113708496
+   ],
+   [
+    -0.00900003220885992,
+    -0.13349997997283936
+   ]
+  ],
+  "angle0": 2.8064885675442044,
+  "limits": [
+   [
+    -0.9140000343322754,
+    0.5429999828338623
+   ],
+   [
+    0.44199997186660767,
+    2.550999879837036
+   ],
+   [
+    -2.0950000286102295,
+    0.39000001549720764
+   ],
+   [
+    -0.05235987901687622,
+    0.05235987901687622
+   ]
+  ]
+ },
+ "policy_ticks": 5,
+ "tick_s": 0.01,
+ "lookahead_s": [
+  0.05,
+  0.1,
+  0.15,
+  0.2
+ ],
+ "gap_limit": [
+  0.029232200235128403,
+  0.07661686092615128
+ ],
+ "acceleration": 0.25,
+ "smooth_range_mm_s": [
+  30,
+  50
+ ],
+ "governor": {
+  "joint_speeds": [
+   [
+    0.17283610999584198,
+    0.28834161162376404
+   ],
+   [
+    0.39461156725883484,
+    0.36008933186531067
+   ],
+   [
+    0.6528146266937256,
+    0.6129348874092102
+   ]
+  ],
+  "margin": 0.8,
+  "joint_margin": 0.06,
+  "lookahead_s": 0.8,
+  "steps": 16
+ }
+}

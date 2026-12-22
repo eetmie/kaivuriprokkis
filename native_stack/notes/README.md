@@ -10,6 +10,7 @@ Current:
 | [PI05_FINETUNE.md](PI05_FINETUNE.md) | pi0.5 fine-tune pipeline and `kaivuri-inference` |
 | [IMU_FK_NOTES.md](IMU_FK_NOTES.md) | IMU chain and FK measurements |
 | [MLP_RECORDING.md](MLP_RECORDING.md), [PID_COLLECTION.md](PID_COLLECTION.md), [IK_COLLECTION_PLAN.md](IK_COLLECTION_PLAN.md) | actuator data collection |
+| [POLICY_COLLECTION.md](POLICY_COLLECTION.md) | driving with the trained controller, recorded for the actuator dataset |
 | [TODO.md](TODO.md) | open work |
 
 The ROS side and the height maps have their own READMEs: [../ros2/README.md](../ros2/README.md),

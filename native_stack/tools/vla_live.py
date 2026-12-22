@@ -174,10 +174,8 @@ def write_summary(out: Path, a, chunks, sup, outcome: dict, tasks=None, extra=No
 
 
 def run_live(a) -> int:
-    # Started in the background by a non-interactive shell, SIGINT arrives ignored; restore it
-    # so Ctrl+C / kill -INT always takes the graceful path below.
-    signal.signal(signal.SIGINT, signal.default_int_handler)
     import client as client_mod
+    client_mod.stop_on_signals()               # Ctrl+C, kill and kill -INT all take the graceful path below
     from frame_reader import FrameReader
 
     out = Path(a.out) if a.out else None       # None: nothing is written
@@ -266,7 +264,7 @@ def run_live(a) -> int:
             print(f"[vla] armed, {sup.mode.upper()} mode, pump ON", flush=True)
         if a.log:
             recorder = Recorder(out / "recording", client_mod, sock, cam_files, Path(a.build) / "libkaivuri_frames.so",
-                                sup, task=tasks.current()[1], bundle=Path(a.bundle).name)
+                                sup, tasks, bundle=Path(a.bundle).name)
             recorder.start()
             print(f"[rec] {recorder.path}", flush=True)
 
@@ -307,8 +305,10 @@ def run_live(a) -> int:
                 next_start = time.monotonic()
                 continue
             if rate_hz > 0:
-                time.sleep(max(0.0, next_start - time.monotonic()))
-                next_start += 1.0 / rate_hz
+                now = time.monotonic()
+                start = max(next_start, now)          # after an overrun: from now on, no catch-up burst
+                time.sleep(start - now)
+                next_start = start + 1.0 / rate_hz
             k, text, version = tasks.current()
             if version != applied:
                 pol.set_prompt(text)
@@ -379,7 +379,8 @@ def run_live(a) -> int:
         import traceback
         traceback.print_exc()
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)   # let the cleanup finish
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, signal.SIG_IGN)      # let the cleanup finish
         cleanup = []
 
         def step(name, fn):
@@ -425,7 +426,7 @@ def run_live(a) -> int:
             step("model", pol.close)
         outcome["final_controller"] = final or None
         outcome["cleanup_errors"] = cleanup
-        outcome["exit"] = EXIT.get(outcome["kind"], 1)
+        outcome["exit"] = EXIT.get(outcome["kind"], 1) or int(bool(cleanup))
         if not out:
             print(json.dumps({"outcome": outcome, "chunks": len(chunks),
                               "plans_sent": sup.sent if sup else 0}), flush=True)
@@ -438,7 +439,8 @@ def run_live(a) -> int:
                       flush=True)
             except Exception as e:  # noqa: BLE001
                 print(f"[vla] summary not written: {e!r}", flush=True)
-        signal.signal(signal.SIGINT, signal.default_int_handler)
+                outcome["exit"] = outcome["exit"] or 1
+        client_mod.stop_on_signals()
     return outcome["exit"]
 
 
@@ -529,12 +531,16 @@ def main():
     else:
         if a.fixtures:
             p.error("--fixtures is for pi0.5 bundles (GR00T checks the fixtures inside its bundle)")
+        if a.cmd == "run" and (a.min_cosine is not None or a.max_abs is not None):
+            p.error("--min-cosine/--max-abs set the GR00T parity gate; run always checks the bundle's own fixture")
         a.cache = a.cache or str(Path.home() / ".cache/kaivuri-groot" / Path(a.bundle).name)
         a.min_cosine = 0.999 if a.min_cosine is None else a.min_cosine
         a.max_abs = 0.02 if a.max_abs is None else a.max_abs
     if a.cmd == "run":
         if a.log and not a.out:
             p.error("--log needs --out")
+        if a.seconds < 0 or (a.rate_hz or 0) < 0 or (a.fps is not None and a.fps <= 0):
+            p.error("--seconds and --rate-hz must be >= 0, --fps > 0")
         return run_live(a)
     if a.kind == "pi05":
         import vla_pi05

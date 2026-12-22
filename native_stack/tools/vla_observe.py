@@ -29,7 +29,8 @@ def start_services(a, runtime: Path, procs: list):
     cams = [build / "kaivuri-camera", "--camera", f"{CAM1}:2", "--camera", f"{CAM2}:1",
             "--output-dir", runtime / "cameras", "--fps", "30", "--width", "640", "--height", "480",
             "--rotate-180", CAM1]
-    log = open(runtime / "services.log", "w")
+    log_path = runtime / "services.log"
+    log = open(log_path, "w")
     for cmd, ready in ((control, [runtime / "control.sock"]),
                        (cams, [runtime / "cameras" / f"{CAM1}-ir2.frame", runtime / "cameras" / f"{CAM2}-ir1.frame"])):
         # Own session: a terminal Ctrl+C reaches only this script, which stops them in order.
@@ -38,7 +39,9 @@ def start_services(a, runtime: Path, procs: list):
         end = time.time() + 30
         while not all(r.exists() for r in ready):
             if p.poll() is not None or time.time() > end:
-                raise RuntimeError(f"{cmd[0].name} did not start (see {runtime / 'services.log'})")
+                # The runtime folder goes away with the run, so the services' own message goes in the error.
+                tail = "\n".join(log_path.read_text(errors="replace").splitlines()[-10:])
+                raise RuntimeError(f"{cmd[0].name} did not start:\n{tail}")
             time.sleep(0.1)
     time.sleep(1.5)       # USB streams start one after the other
     return runtime / "control.sock", [runtime / "cameras" / f"{CAM1}-ir2.frame",

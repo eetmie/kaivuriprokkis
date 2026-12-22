@@ -84,12 +84,15 @@ def quat_matrix(w, x, y, z):
 def chassis_transform(status, track_pivot_m):
     """(t, (x, y, z, w)) of URDF lower_carriage in world (the native level base: ground origin, z up) from the
     controller's measured chassis tilt, or None without valid FK. As heightmaps/mapper.pose_at: the machine
-    tips about the track end on the low side, track_pivot_m ahead of or behind the slew axis."""
+    tips about the track end on the low side, track_pivot_m ahead of or behind the slew axis. A controller whose
+    FK already does that (fk_tilt_pivot_m above 0) needs no shift here."""
     tilt, joints = status.get('cabin_tilt_quat_wxyz'), status.get('fk_joint_xyz_m')
     if not status.get('fk_valid') or tilt is None or joints is None:
         return None
     w, x, y, z = tilt
     R = quat_matrix(w, x, y, z)
+    if status.get('fk_tilt_pivot_m', 0) > 0:
+        track_pivot_m = 0.
     end = -track_pivot_m if R[2, 0] > 0 else track_pivot_m
     # fk_joint_xyz_m[0] is the slew origin (ground origin tipped by the tilt); lower_carriage sits CABIN_SHIFT below it.
     t = np.asarray(joints[0], float) - R @ CABIN_SHIFT + end * (np.array([1., 0, 0]) - R[:, 0])
@@ -235,8 +238,7 @@ class Bridge(Node):
         self.create_timer(1., lambda: self.pub_info.publish(String(data=self.info)))
         # world -> lower_carriage with the measured tilt; the robot's URDF leaves out its fixed world joint.
         self.chassis = TransformBroadcaster(self)
-        # shortcut: the calibration's track pivot always applies; mapper.py drops it when the control profile
-        # sets tilt_pivot_dist (the FK then carries it). Read that profile here once such a profile exists.
+        # Used only while the controller's FK does not tilt about the track end itself.
         self.track_pivot = json.loads(Path(a.calibration).read_text()).get('track_pivot_m', 0.) if a.calibration else 0.
         if a.calibration:
             self.static = StaticTransformBroadcaster(self)

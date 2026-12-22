@@ -5,7 +5,7 @@
   <version>0.1.0</version>
   <description>The excavator's front and surround height maps on ROS, from heightmaps/excavator_map.hpp.</description>
   <maintainer email="148777334+eetmie@users.noreply.github.com">eetmie</maintainer>
-  <license>Proprietary</license>
+  <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>

@@ -1,4 +1,5 @@
 // RealSense IR (and optional same-sensor Z16 depth) capture into the shared frame stores.
+#include "kaivuri/core.hpp"
 #include "kaivuri/frame_store.hpp"
 #include "kaivuri/util.hpp"
 #include <algorithm>
@@ -18,9 +19,6 @@
 using namespace kaivuri;
 
 namespace {
-double monotonic_seconds() {
-    return monotonic_ns() * 1e-9;
-}
 __attribute__((format(printf, 1, 2))) std::string format(const char *pattern, ...) {
     char text[512];
     va_list values;
@@ -249,8 +247,11 @@ int main(int argc, char **argv) {
                     std::isfinite(exposure) && std::isfinite(gain) && std::isfinite(depth_log_hz) &&
                     depth_log_hz > 0 && (depth_log.empty() || !depth_serials.empty()) &&
                     depth_units_um >= 100 && depth_units_um <= 1000 && std::isfinite(depth_clamp_mm) &&
-                    depth_clamp_mm >= 0 && depth_clamp_mm * 1000 / depth_units_um <= 65535,
+                    (depth_clamp_mm == 0 || depth_clamp_mm >= 1) &&
+                    depth_clamp_mm * 1000 / depth_units_um <= 65535,
                 "invalid camera options");
+        require(!depth_serials.empty() || (depth_units_um == 1000 && depth_clamp_mm == 0),
+                "--depth-units-um/--depth-clamp-mm need --depth");
         for (const auto &s : shift_specs) // a typo'd serial must not silently record at shift 0
             require(contains(depth_serials, s.substr(0, s.rfind(':'))),
                     "--disparity-shift serial has no --depth: " + s);

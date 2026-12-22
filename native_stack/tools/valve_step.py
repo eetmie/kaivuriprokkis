@@ -24,7 +24,7 @@ applied_action reads one tick late: the status is built before the tick writes t
 A or B, Ctrl+C, a lost pad, a controller fault, IMU trouble, missed ticks, another joint moving
 (--still-rad-s for 0.15 s), boom/arm within --limit-deg of a joint limit, or a positioning move that runs away
 or times out stops and disarms. Bucket end stops are allowed. Without --start-control, start
-kaivuri-control first; without --live it writes no PWM.
+kaivuri-control first. Without --live no PWM is written; a controller with live PWM is then refused.
 """
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ import argparse
 import csv
 import json
 import math
-import subprocess
 import time
 from pathlib import Path
 
@@ -113,7 +112,7 @@ class Tester:
                     print(f"Ready to step the {JOINTS[j]} valve: A starts.", flush=True)
                 else:
                     self.queue, self.profile = list(data[1]), [0.0] * round(self.a.rest_s / 0.01)   # quiet lead-in
-                    self.sweep = 1.0
+                    self.sweep, self.rest_signs = 1.0, {}
                     print(f"{JOINTS[j]}: {len(self.queue)} {data[0]} steps, "
                           f"{sum(map(len, self.queue)) / 100:.0f} s.", flush=True)
             if kind == "position":
@@ -140,9 +139,11 @@ class Tester:
                     self.plan.pop(0)
                     continue
                 self.profile = list(self.queue.pop(0))
-                # rest steps alternate; moving steps keep sweeping until the far end
+                # rest steps alternate per amplitude; moving steps keep sweeping until the far end
                 if data[0] == "rest":
-                    self.sign = self.direction(j, q[j], self.profile, -self.sign)
+                    amplitude = self.profile[0]
+                    self.sign = self.direction(j, q[j], self.profile, -self.rest_signs.get(amplitude, -1.0))
+                    self.rest_signs[amplitude] = self.sign
                 else:
                     self.sign = self.sweep = self.direction(j, q[j], self.profile, self.sweep)
             u[j] = self.sign * self.profile.pop(0)
@@ -160,15 +161,7 @@ def run(a, control=None, pad=None, bundle=None):
     procs, rows, outcome = [], [], "error"
     try:
         if a.start_control:
-            Path(a.socket).parent.mkdir(mode=0o700, exist_ok=True)
-            procs.append(subprocess.Popen(
-                [str(Path(a.build) / "kaivuri-control"), "--profile", a.profile, "--safety", a.safety, "--socket",
-                 a.socket, "--serial", a.serial, *(["--live-pwm"] if a.live else [])], start_new_session=True))
-            deadline = time.monotonic() + 10
-            while not Path(a.socket).exists():
-                if procs[0].poll() is not None or time.monotonic() > deadline:
-                    raise Stop("kaivuri-control did not start")
-                time.sleep(0.1)
+            client.start_control(a, procs)
         control = control or client.Client(a.socket)
         path = find_pad(a.gamepad) if pad is None else None
         pad = pad or (Pad(path) if path else None)
@@ -176,6 +169,7 @@ def run(a, control=None, pad=None, bundle=None):
         st = control.status()
         if st["state"] != "disarmed" or round(st["control_hz"]) != 100:
             raise Stop(f"controller must be disarmed at 100 Hz, is {st['state']} at {st['control_hz']} Hz")
+        client.check_pwm(st, a.live)
         print(f"Controller: {'LIVE PWM' if st['live_pwm'] else 'dry, no PWM'}. Joints {', '.join(a.joints)}; "
               + ("A arms; A at each joint starts it; B stops." if pad else "Starting."), flush=True)
         phase, last_tick, tick0, tester, u = "wait", None, None, None, np.zeros(3)
@@ -233,15 +227,14 @@ def run(a, control=None, pad=None, bundle=None):
                 rows.append((k / 100, st["ticks"], label, *u, *st["applied_action"][1:4], *link,
                              *np.degrees(q[:3]), *np.degrees(v[:3]), st.get("imu_sequence", -1),
                              st.get("imu_device_us", -1), (time.perf_counter() - began) * 1e3))
-    except Stop as stop:
+    except (Stop, RuntimeError, OSError) as stop:   # also a lost pad or controller: the run so far is kept
         outcome = str(stop)
     except KeyboardInterrupt:
         outcome = "interrupted"
     finally:
         try:
             if control is not None:
-                control.send(client.DISARM)
-                control.close()
+                client.release(control)
         finally:
             client.stop(procs)
     print(f"Outcome: {outcome}", flush=True)
@@ -377,6 +370,9 @@ def main():
             and all(0 < x and x + a.moving_step <= 0.8 for x in a.moving_from)):
         parser.error("bounds: joints from boom,arm,bucket; amplitudes in (0, 0.8]; 1..30 repeats; on 0.1..1.5 s; "
                      "rest 0.5..5 s; base 0.3..2 s; moving step (0, 0.4]; moving from + step <= 0.8")
+    if a.out and Path(a.out).exists():   # refuse now: the run is only written at its end
+        parser.error(f"--out {a.out} already exists")
+    client.stop_on_signals()
     raise SystemExit(0 if run(a)["outcome"] in ("finished", "stopped by the operator") else 1)
 
 

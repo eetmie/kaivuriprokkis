@@ -80,7 +80,7 @@ units and disparity shifts of 25 on the arm and 0 on the cabin. The default
 live map schedule is capped at 5 Hz by default. Use `--map-hz 6` to repeat the throughput test.
 
 ```bash
-cd ~/kp-depth-close/native_stack
+cd ~/kaivuriprokkis/native_stack
 export PYTHONPATH=tools OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 h=heightmaps
 b="$HOME/bundles/pi05-dig10k-rowtime"
@@ -127,7 +127,7 @@ depth and arm masks (0 missing, 1 depth return, 2 rejected by FK) alongside the
 final maps, and `updates.jsonl` reports each camera’s rejection rate.
 
 ```bash
-cd ~/kp-depth-close/native_stack
+cd ~/kaivuriprokkis/native_stack
 export PYTHONPATH=tools OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 h=heightmaps
 "$HOME/kaivuriprokkis/.venv-lerobot061/bin/python" "$h/replay.py" \
@@ -184,7 +184,7 @@ telemetry.
 For a stationary, dry preflight with real cameras and IMUs:
 
 ```bash
-cd ~/kp-depth-close/native_stack
+cd ~/kaivuriprokkis/native_stack
 python3 tools/record_native.py --session "$HOME/data_collection/hm-preflight-$(date +%s)" \
   --task "heightmap preflight" --depth heightmaps --dry --enable-slew --bench-seconds 15
 ```

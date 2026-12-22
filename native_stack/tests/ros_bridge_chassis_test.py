@@ -23,4 +23,14 @@ for _ in range(200):
     Rq = Rotation.from_quat(q).as_matrix()
     urdf = Rq @ S @ (p + kb.CABIN_SHIFT) + t  # lower_carriage -> upper_carriage (slew), slew link 14 mm up
     assert np.allclose(native, urdf, atol=1e-9), (native, urdf)
-print('chassis_transform matches mapper.pose_at at 200 random tilts')
+    # A controller whose FK already tilts about the track end: its slew origin has the shift, the bridge adds none.
+    end = -.16 if R[2, 0] > 0 else .16
+    shifted = {**st, 'fk_joint_xyz_m': [R @ offset0 + end * (np.array([1., 0, 0]) - R[:, 0])] * 4, 'fk_tilt_pivot_m': .16}
+    assert np.allclose(kb.chassis_transform(shifted, .16)[0], t, atol=1e-9)
+print('chassis_transform matches mapper.pose_at at 200 random tilts, with the pivot in the FK or not')
+from mapper import track_pivot
+import tempfile
+with tempfile.NamedTemporaryFile('w', suffix='.yaml') as f:   # null in the profile: the FK has no pivot
+    for value, expected in (('null', .16), ('0.16', 0)):
+        f.seek(0); f.truncate(); f.write(f'robot:\n  level_frame:\n    tilt_pivot_dist: {value}\n'); f.flush()
+        assert track_pivot({'track_pivot_m': .16}, Path(f.name)) == expected

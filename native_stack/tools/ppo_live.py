@@ -18,7 +18,7 @@ solution of the same edge target), for comparison; ticks.csv column `pid` says w
 
 A on the pad arms and starts (pump permission on); A or B, Ctrl+C, a lost pad or any limit below
 stops and disarms. Without a pad (--gamepad none) a circle starts by itself. Without --start-control,
-start `kaivuri-control` first; without --live it writes no PWM and the machine will not move.
+start `kaivuri-control` first. Without --live no PWM is written; a controller with live PWM is then refused.
 
 Stops: tracking error (--max-error-mm, 10 degrees), a joint within half the governor margin of its
 limit or the self-collision grid, joint rate, carriage pitch, missed ticks, and every controller
@@ -30,7 +30,6 @@ import argparse
 import csv
 import json
 import math
-import subprocess
 import time
 from pathlib import Path
 
@@ -168,15 +167,7 @@ def run(a, control=None, pad=None):
     pid, pid_on, joint_goal = Pid(a.pid_gains), False, None
     try:
         if a.start_control:
-            Path(a.socket).parent.mkdir(mode=0o700, exist_ok=True)
-            procs.append(subprocess.Popen(
-                [str(Path(a.build) / "kaivuri-control"), "--profile", a.profile, "--safety", a.safety, "--socket",
-                 a.socket, "--serial", a.serial, *(["--live-pwm"] if a.live else [])], start_new_session=True))
-            deadline = time.monotonic() + 10
-            while not Path(a.socket).exists():
-                if procs[0].poll() is not None or time.monotonic() > deadline:
-                    raise Stop("kaivuri-control did not start")
-                time.sleep(0.1)
+            client.start_control(a, procs)
         control = control or client.Client(a.socket)
         path = find_pad(a.gamepad)
         pad = pad or (Pad(path, sticks=(ABS_X, ABS_Y, ABS_Z, ABS_RZ)) if path else None)
@@ -185,6 +176,7 @@ def run(a, control=None, pad=None):
         st = control.status()
         if st["state"] != "disarmed" or st["control_hz"] != round(1 / cfg["dt"]):
             raise Stop(f"controller must be disarmed at {1 / cfg['dt']:.0f} Hz, is {st['state']} at {st['control_hz']} Hz")
+        client.check_pwm(st, a.live)
         print(f"Controller: {'LIVE PWM' if st['live_pwm'] else 'dry, no PWM'}; filling the policy history.", flush=True)
 
         phase, last_tick, tick0, seen, announced, row = "wait", None, None, 0, False, None
@@ -273,15 +265,14 @@ def run(a, control=None, pad=None):
                 control.send(client.DRIVE, [(0.0, *valves, 0.0, 0.0)], flags=client.DEADMAN | client.PUMP | arm)
             if phase == "run":
                 rows.append((*row, (time.perf_counter() - began) * 1e3))
-    except Stop as stop:
+    except (Stop, RuntimeError, OSError) as stop:   # also a lost pad or controller: the run so far is kept
         outcome = str(stop)
     except KeyboardInterrupt:
         outcome = "interrupted"
     finally:
         try:
             if control is not None:
-                control.send(client.DISARM)
-                control.close()
+                client.release(control)
         finally:
             client.stop(procs)
     summary = summarize(rows, outcome, missed)
@@ -334,7 +325,7 @@ def main():
     s.add_argument("--out", help="new directory for ticks.csv and summary.json (default: nothing is written)")
     s.add_argument("--socket", default=client.DEFAULT_SOCKET)
     s.add_argument("--start-control", action="store_true", help="start kaivuri-control here, stop it at the end")
-    s.add_argument("--live", action="store_true", help="with --start-control: live PWM")
+    s.add_argument("--live", action="store_true", help="live PWM; a controller already running must match")
     s.add_argument("--build", default=str(NATIVE / "build"))
     s.add_argument("--profile", default=str(NATIVE.parent / "configuration_files/profiles/jetson"))
     s.add_argument("--safety", default=str(NATIVE / "config/safety.yaml"))
@@ -345,6 +336,9 @@ def main():
     if not (0 < a.radius_mm <= 100 and 0 < a.speed_mm_s <= 60 and 1 <= a.cycles <= 20
             and 0 < a.pitch_rate <= 0.3 and 0 < a.max_error_mm <= 50):
         parser.error("bounds: radius <= 100 mm, speed <= 60 mm/s, 1..20 cycles, pitch rate <= 0.3 rad/s, error <= 50 mm")
+    if a.out and Path(a.out).exists():   # refuse now: the run is only written at its end
+        parser.error(f"--out {a.out} already exists")
+    client.stop_on_signals()
     raise SystemExit(0 if run(a)["outcome"] in ("finished", "stopped by the operator") else 1)
 
 

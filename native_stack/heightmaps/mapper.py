@@ -6,6 +6,7 @@ import struct
 import subprocess
 
 import numpy as np
+import yaml
 
 import sand_height as sh
 
@@ -92,8 +93,8 @@ def projection_arguments(parser):
 
 def track_pivot(calibration, profile):
     """Apply the fallback only when native FK lacks track-end translation."""
-    return (0 if profile.is_file() and "tilt_pivot_dist:" in profile.read_text()
-            else calibration["track_pivot_m"])
+    level = yaml.safe_load(profile.read_text())["robot"].get("level_frame") if profile.is_file() else None
+    return 0 if (level or {}).get("tilt_pivot_dist") else calibration["track_pivot_m"]
 
 
 class DepthProjector:

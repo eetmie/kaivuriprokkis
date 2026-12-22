@@ -23,14 +23,18 @@ in `2d27761`) and `rviz2`:
 ros2 launch scripts/sim-scratchpad/ros2/view_excavator.launch.py sim:=false   # sim:=true for Isaac
 ```
 
+Rates are `run_robot.sh`'s, from the machine profile (`state_hz`, `camera_hz`, `map_hz`); the Python `live` defaults to
+50 Hz state and 5 Hz images.
+
 | Topic | Type | Rate | Notes |
 | --- | --- | --- | --- |
-| `/joint_states` | `sensor_msgs/JointState` | 50 Hz | URDF joints `revolute_carriage, revolute_lift, revolute_tilt, revolute_tool` (rad), for `robot_state_publisher` |
-| `/excavator/joint_angles` | `std_msgs/Float32MultiArray` | 50 Hz | contract `[slew, lift, tilt, scoop]` in [-1, 1]; not published while unhealthy |
-| `/excavator/feedback_healthy` | `std_msgs/Bool` | 50 Hz | no controller fault, IMUs healthy, FK valid, angles inside the profile bounds |
+| `/joint_states` | `sensor_msgs/JointState` | 100 Hz | URDF joints `revolute_carriage, revolute_lift, revolute_tilt, revolute_tool` (rad), for `robot_state_publisher` |
+| `/excavator/joint_angles` | `std_msgs/Float32MultiArray` | 100 Hz | contract `[slew, lift, tilt, scoop]` in [-1, 1]; not published while unhealthy |
+| `/excavator/feedback_healthy` | `std_msgs/Bool` | 100 Hz | no controller fault, IMUs healthy, FK valid, angles inside the profile bounds |
 | `/excavator/adapter_info` | `std_msgs/String` | 1 Hz | `interface_id`, `calibration_id` derived from `kaivuri.profile.json` as the shared stack does |
-| `/excavator/cameras/{cabin,arm}/image_raw` | `sensor_msgs/Image` mono8 | 5 Hz (`--camera-hz`) | IR; frames `cabin_camera`, `arm_camera` |
-| `/excavator/cameras/{cabin,arm}/depth/{image_raw,camera_info}` | `Image` 16UC1 mm, `CameraInfo` | 5 Hz (`--depth-hz`) | cameras started with `--depth`; finer camera depth units are converted to mm |
+| `/excavator/cameras/{cabin,arm}/image_raw` | `sensor_msgs/Image` mono8 | 30 Hz | IR; frames `cabin_camera`, `arm_camera`, which are optical frames (x right, y down, z forward) |
+| `/excavator/cameras/{cabin,arm}/camera_info` | `sensor_msgs/CameraInfo` | 30 Hz | of the IR image; C++ bridge only, cameras started with `--depth` |
+| `/excavator/cameras/{cabin,arm}/depth/{image_raw,camera_info}` | `Image` 16UC1 mm, `CameraInfo` | 5 Hz | cameras started with `--depth`; finer camera depth units are converted to mm |
 | `/excavator/episode` | `std_msgs/String` JSON, latched | on the pad | A starts an episode of `--task` or ends it as a success, B ends it as a failure |
 | `/tf_static` | | | with `--calibration`: the depth frames of both cameras on `upper_carriage` / `tilt_boom` |
 
@@ -39,7 +43,7 @@ ros2 launch scripts/sim-scratchpad/ros2/view_excavator.launch.py sim:=false   # 
 `live --commands` sends `/excavator/command` `[slew, lift, tilt, scoop]` in [-1, 1] as native DRIVE rows (times
 `native_command_sign`) on the bridge's one connection, which then owns the drive lease. The controller is armed
 only from an all-zero command; a command older than 150 ms, an invalid one, an unhealthy IMU or a lost gamepad
-disarms. Pump permission never comes from ROS: X on the gamepad toggles it. Checked on the board with live PWM
+disarms. Run one command publisher at a time: the bridge cannot tell two apart, and the last message wins. Pump permission never comes from ROS: X on the gamepad toggles it. Checked on the board with live PWM
 and the hydraulics unpowered: signs as in the profile, stop 140 ms after the last command.
 
 The whole observation side of the sim runs on the board: with ROS sourced, build sim-scratchpad `ros2/setup_ws.sh`
@@ -100,7 +104,7 @@ git -C ~/sim-scratchpad-main sparse-checkout set assets/urdf   # only the shared
 mkdir -p ~/kp-ros-ws/src && cd ~/kp-ros-ws/src
 git clone https://github.com/eetmie/FastDEM.git && git -C FastDEM checkout 9958658722cf93487902c33dcc8d0c96f985c935
 git clone https://github.com/ANYbotics/grid_map.git && git -C grid_map checkout d9614992e36c66d3fe67d9125ca105a0a47676fe
-ln -s ~/kp-ros/native_stack/ros2/{depth_to_cloud_cpp,excavator_maps,kaivuri_bridge} .
+ln -s ~/kaivuriprokkis/native_stack/ros2/{depth_to_cloud_cpp,excavator_maps,kaivuri_bridge} .
 cd .. && colcon build --packages-up-to excavator_maps excavator_depth_to_cloud kaivuri_bridge \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 native_stack/ros2/run_robot.sh

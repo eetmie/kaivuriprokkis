@@ -429,11 +429,13 @@ driver.lock, driver.mode, driver.plan, driver.slew, driver.fps = threading.Lock(
 driver.control, driver.pad = SimpleNamespace(sequence=7), SimpleNamespace(action=lambda slew: (0.0, 0.25, 0, 0, 0, 0))
 vla_record.FrameReader = FakeReader
 with tempfile.TemporaryDirectory() as tmp:
-    r = vla_record.Recorder(Path(tmp) / "rec", record_client, "sock", ["a", "b"], "lib", driver, task="dig", bundle="b")
+    tasks = vo.TaskList(["dig", "level"], None)
+    r = vla_record.Recorder(Path(tmp) / "rec", record_client, "sock", ["a", "b"], "lib", driver, tasks, bundle="b")
     r.start()
     time.sleep(0.4)
     driver.plan = (np.tile(np.float32([0, 0.5, 0, 0, 0, 0]), (50, 1)), time.monotonic_ns(), 0, 1)
     driver.mode = "model"
+    tasks.step(1)
     time.sleep(0.4)
     state["state"] = "disarmed"                      # the take ends by itself here
     r.join(1)
@@ -445,12 +447,13 @@ with tempfile.TemporaryDirectory() as tmp:
     rows = list(export_episodes.samples(take))
     assert [m for m in dict.fromkeys(row["mode"] for row in rows)] == ["manual", "model"]
     assert all(row["requested_action"][1] == {"manual": 0.25, "model": 0.5}[row["mode"]] for row in rows)
+    assert list(dict.fromkeys(row["task"] for row in rows)) == ["dig", "level"]
     pixels = np.fromfile(take / "cam2.y8", np.uint8).reshape(count, 8)
     assert (pixels[:, 0] == [row["cam2"]["sequence"] for row in rows if "frame_index" in row]).all()
     assert len(rows) > 60
 
     state["state"] = "armed"
-    r = vla_record.Recorder(Path(tmp) / "bad", record_client, "sock", ["a", "b"], "lib", driver)
+    r = vla_record.Recorder(Path(tmp) / "bad", record_client, "sock", ["a", "b"], "lib", driver, tasks)
     r.readers[0].read = lambda: 1 / 0                # a failure ends the recording only
     r.start()
     r.join(1)
@@ -473,6 +476,8 @@ with tempfile.TemporaryDirectory() as tmp:
                        (["parity", "--bundle", str(pb), "--contract", "c.json"], "for GR00T"),
                        (["run", "--bundle", str(ab), "--fixtures", tmp], "not for ACT"),
                        (["run", "--bundle", str(ab), "--log"], "needs --out"),
+                       (["run", "--bundle", str(gb), "--max-abs", "0.5"], "parity gate"),
+                       (["run", "--bundle", str(pb), "--fps", "-1"], "--fps > 0"),
                        (["run", "--bundle", str(gb), "--task", " "], "--task is empty")):
         sys.argv = ["vla_live.py", *argv]
         try:

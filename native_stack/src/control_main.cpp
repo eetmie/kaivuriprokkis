@@ -299,8 +299,9 @@ int main(int argc, char **argv) {
             reply.matrix("fk_joint_quat_wxyz", fk.joint_rotations, valid);
             reply.matrix("fk_link_quat_wxyz", fk.link_orientations_base, valid);
             reply.matrix("fk_link_quat_upper_wxyz", fk.link_orientations_upper, valid);
-            reply.append(",\"fk_cabin_tilt\":%s,\"fk_link_roll\":%s", boolean(cfg.level.cabin_tilt),
-                         boolean(cfg.level.link_roll));
+            reply.append(",\"fk_cabin_tilt\":%s,\"fk_link_roll\":%s,\"fk_tilt_pivot_m\":%.4f",
+                         boolean(cfg.level.cabin_tilt), boolean(cfg.level.link_roll),
+                         cfg.level.tilt_pivot_dist);
             reply.scalar("cabin_roll_rad", att.cabin_roll, valid);
             reply.scalar("cabin_pitch_rad", att.cabin_pitch, valid);
             reply.vector("cabin_tilt_quat_wxyz", att.tilt, valid);

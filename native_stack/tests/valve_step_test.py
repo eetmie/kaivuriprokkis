@@ -102,4 +102,8 @@ assert "boom moving" in valve_step.run(args(), moving, bundle=BUNDLE)["outcome"]
 assert moving.sent[-1] == client.DISARM
 swing = Controller(drift_joint=2, swing_ticks=8)   # a hanging bucket swinging for 80 ms during the arm test
 assert valve_step.run(args(joints=["arm"]), swing, bundle=BUNDLE)["outcome"] == "finished"
+# Every amplitude is stepped in both directions, also when their number is even.
+both = valve_step.run(args(joints=["arm"], amplitudes=[0.3, 0.4], repeats=1, moving_from=[]), Controller(), bundle=BUNDLE)
+assert {k: s["steps"] for k, s in both["by_step"].items()} == {
+    f"arm    rest   0.00->{u:.2f} {sign}": 1 for u in (0.3, 0.4) for sign in "+-"}, both["by_step"].keys()
 print("valve_step ok")

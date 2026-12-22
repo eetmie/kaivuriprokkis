@@ -17,7 +17,7 @@ import time
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECT = SOURCE.parent
 import bench_pi05 as bench  # noqa: E402
-from client import RUNTIME_DIR, Client, stop  # noqa: E402
+from client import RUNTIME_DIR, Client, stop, stop_on_signals  # noqa: E402
 from measure import process_snapshot, system_snapshot  # noqa: E402
 from record_native import CAM1, CAM2  # noqa: E402
 
@@ -36,11 +36,14 @@ def main():
     p.add_argument('--rate-hz', type=float, default=2)
     p.add_argument('--no-depth', action='store_true', help='IR only (baseline)')
     p.add_argument('--sand-hz', type=float, default=-1, help='-1: no sand process; 0: as fast as possible')
-    p.add_argument('--sand-args', default='', help='extra live_sand.py arguments')
+    p.add_argument('--sand-args', default='', help='extra sand_height_live.py arguments')
     p.add_argument('--calibration', type=Path, help='sand_height.py calibrate output (needed with --sand-hz)')
     a = p.parse_args()
     if a.sand_hz >= 0 and not a.calibration:
         p.error('--sand-hz needs --calibration')
+    if a.sand_hz >= 0 and a.no_depth:
+        p.error('--sand-hz needs depth; drop --no-depth')
+    stop_on_signals()
     out = a.out.resolve(); out.mkdir(parents=True, exist_ok=False)
     build = a.build.resolve()
     sock = f'{RUNTIME_DIR}/fullstack.sock'
@@ -100,7 +103,7 @@ def main():
                         rec['processes'][n] = process_snapshot(children[n].pid)
                     except (FileNotFoundError, ProcessLookupError):
                         pass
-                elif n in ('control', 'camera'):
+                elif n in ('control', 'camera') or (n == 'sand' and sand_started):
                     raise RuntimeError(f'{n} exited; see {n}.log')
             s = client.status(); rec['control_status'] = s
             if s['state'] != 'disarmed' or s['live_pwm'] or s['pump_on']:

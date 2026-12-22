@@ -178,8 +178,8 @@ struct MlpWriter::Impl {
             attachment->begin(out, name);
             attachment_paths = attachment->paths();
             for (const auto &path : attachment_paths)
-                require(fs::absolute(path).lexically_normal().parent_path() ==
-                                fs::absolute(out).lexically_normal() &&
+                require(fs::absolute(path).lexically_normal() ==
+                                fs::absolute(out / path.filename()).lexically_normal() &&
                             path.extension() == ".partial",
                         "invalid recording attachment path");
         }

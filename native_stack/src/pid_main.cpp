@@ -269,7 +269,8 @@ int main(int argc, char **argv) {
                     frame.output.measured = controller.kinematics().state(q);
                     frame.output.cell =
                         controller.kinematics().inside(q) ? controller.cell(q) : UINT64_MAX;
-                }
+                } else
+                    frame.output.measured.pose.fill(NAN);
                 Commands signal{}, assist{}, combined{};
                 if (active) {
                     const bool was_recovering = controller.recovering();

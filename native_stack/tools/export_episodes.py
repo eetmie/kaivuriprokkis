@@ -190,7 +190,7 @@ def convert_frame(row, pixels, session, state_joints):
     import numpy as np
     s = row['status']
     width = 6 if session['enable_tracks'] else 4
-    frame = {'task': session['task'],
+    frame = {'task': row.get('task', session['task']),   # vla_live takes can switch instruction
              'observation.state': np.rad2deg(np.array([s['angles_rad'][JOINTS[j]] for j in state_joints], dtype=np.float32)),
              'action': np.array(s['applied_action'][:width], dtype=np.float32),
              'diagnostics.requested_action': np.array(row['requested_action'][:width], dtype=np.float32),

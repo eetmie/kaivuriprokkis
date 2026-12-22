@@ -4,7 +4,7 @@
 //
 // Published (wall-clock stamps; frames from the shared URDF):
 //   /joint_states, /excavator/joint_angles, /excavator/feedback_healthy, /excavator/adapter_info (1 Hz)
-//   /excavator/cameras/<name>/image_raw (IR mono8), .../depth/{image_raw,camera_info} (16UC1 mm)
+//   /excavator/cameras/<name>/{image_raw,camera_info} (IR mono8), .../depth/{image_raw,camera_info} (16UC1 mm)
 //   /tf world -> lower_carriage (measured chassis tilt), /tf_static camera frames (with calibration)
 //   /excavator/episode with a gamepad: A starts an episode / ends it as a success, B ends it as a failure
 // commands: /excavator/command [slew, lift, tilt, scoop] in [-1, 1] -> native DRIVE on this one connection. The
@@ -93,7 +93,9 @@ class Reader {
 struct IrCamera {
     std::string frame;
     std::unique_ptr<Reader> reader;
+    CameraInfo info;
     rclcpp::Publisher<Image>::SharedPtr pub;
+    rclcpp::Publisher<CameraInfo>::SharedPtr pub_info; // null without kaivuri-camera --depth (no intrinsics)
 };
 
 struct DepthCamera {
@@ -106,6 +108,20 @@ struct DepthCamera {
     rclcpp::Publisher<Image>::SharedPtr pub;
     rclcpp::Publisher<CameraInfo>::SharedPtr pub_info;
 };
+
+// kaivuri-camera's intrinsics (SDK values of rectified, unrotated pixels) for the published pixels: turned with them.
+CameraInfo camera_info(const YAML::Node &i, bool turned) {
+    const uint32_t w = i["width"].as<uint32_t>(), h = i["height"].as<uint32_t>();
+    const double fx = i["fx"].as<double>(), fy = i["fy"].as<double>();
+    const double ppx = turned ? w - 1 - i["ppx"].as<double>() : i["ppx"].as<double>();
+    const double ppy = turned ? h - 1 - i["ppy"].as<double>() : i["ppy"].as<double>();
+    CameraInfo m;
+    m.width = w, m.height = h, m.distortion_model = "plumb_bob", m.d.assign(5, 0.);
+    m.k = {fx, 0., ppx, 0., fy, ppy, 0., 0., 1.};
+    m.r = {1., 0., 0., 0., 1., 0., 0., 0., 1.};
+    m.p = {fx, 0., ppx, 0., 0., fy, ppy, 0., 0., 0., 1., 0.};
+    return m;
+}
 
 std::string first_joystick() {
     std::vector<std::string> found;
@@ -160,23 +176,17 @@ class Bridge : public rclcpp::Node {
             if (!fs::exists(path)) // kaivuri-camera without --depth
                 continue;
             const auto c = YAML::LoadFile(fs::path(path).replace_extension(".json"));
-            const auto i = c["depth_intrinsics"];
-            const uint32_t w = i["width"].as<uint32_t>(), h = i["height"].as<uint32_t>();
-            const double fx = i["fx"].as<double>(), fy = i["fy"].as<double>();
             // The camera frame is turned with the published pixels (static TF), so is the principal point.
-            const double ppx = turned ? w - 1 - i["ppx"].as<double>() : i["ppx"].as<double>();
-            const double ppy = turned ? h - 1 - i["ppy"].as<double>() : i["ppy"].as<double>();
+            ir.info = camera_info(c["ir_intrinsics"], turned);
+            ir.pub_info = create_publisher<CameraInfo>(topic + "/camera_info", 2);
             auto &d = depth_.emplace_back();
             d.frame = ir.frame;
             d.reader = std::make_unique<Reader>(path);
             // kaivuri-camera --rotate-180 turns depth as well as IR: turn the pixels only if the store differs.
             d.rotate = turned != (c["rotation_deg"] && c["rotation_deg"].as<int>() == 180);
             d.mm = c["depth_scale_m"].as<double>() * 1e3;
-            d.z.resize(size_t(w) * h);
-            d.info.width = w, d.info.height = h, d.info.distortion_model = "plumb_bob", d.info.d.assign(5, 0.);
-            d.info.k = {fx, 0., ppx, 0., fy, ppy, 0., 0., 1.};
-            d.info.r = {1., 0., 0., 0., 1., 0., 0., 0., 1.};
-            d.info.p = {fx, 0., ppx, 0., 0., fy, ppy, 0., 0., 0., 1., 0.};
+            d.info = camera_info(c["depth_intrinsics"], turned);
+            d.z.resize(size_t(d.info.width) * d.info.height);
             d.pub = create_publisher<Image>(topic + "/depth/image_raw", 2);
             d.pub_info = create_publisher<CameraInfo>(topic + "/depth/camera_info", 2);
         }
@@ -382,6 +392,7 @@ class Bridge : public rclcpp::Node {
 
     // world (the native level base: ground origin, z up) -> URDF lower_carriage from the measured chassis tilt. As
     // heightmaps/mapper.pose_at: the machine tips about the track end on the low side, track_pivot_m off the slew axis.
+    // A controller whose FK already does that (fk_tilt_pivot_m above 0) needs no shift here.
     void publish_chassis(const YAML::Node &s, const rclcpp::Time &stamp) {
         const auto tilt = s["cabin_tilt_quat_wxyz"], joints = s["fk_joint_xyz_m"];
         if (!flag(s, "fk_valid") || !tilt.IsSequence() || !joints.IsSequence())
@@ -389,7 +400,8 @@ class Bridge : public rclcpp::Node {
         const double w = tilt[0].as<double>(), x = tilt[1].as<double>(), y = tilt[2].as<double>(),
                      z = tilt[3].as<double>();
         const Eigen::Matrix3d R = Eigen::Quaterniond(w, x, y, z).toRotationMatrix();
-        const double end = R(2, 0) > 0 ? -track_pivot_ : track_pivot_;
+        const double pivot = s["fk_tilt_pivot_m"].as<double>(0.) > 0 ? 0. : track_pivot_;
+        const double end = R(2, 0) > 0 ? -pivot : pivot;
         const Eigen::Vector3d slew(joints[0][0].as<double>(), joints[0][1].as<double>(), joints[0][2].as<double>());
         // fk_joint_xyz_m[0] is the slew origin; lower_carriage sits kCabinShift below it.
         const Eigen::Vector3d t = slew - R * kCabinShift + end * (Eigen::Vector3d::UnitX() - R.col(0));
@@ -414,6 +426,11 @@ class Bridge : public rclcpp::Node {
             m->header.stamp = stamp;
             m->header.frame_id = cam.frame;
             m->height = meta.height, m->width = meta.width, m->encoding = "mono8", m->step = meta.width;
+            if (cam.pub_info) {
+                auto info = std::make_unique<CameraInfo>(cam.info);
+                info->header = m->header;
+                cam.pub_info->publish(std::move(info));
+            }
             cam.pub->publish(std::move(m));
         }
     }
@@ -450,7 +467,7 @@ class Bridge : public rclcpp::Node {
     std::vector<IrCamera> ir_;
     std::vector<DepthCamera> depth_;
     std::array<double, 4> lo_, hi_, sign_, command_sign_;
-    double track_pivot_ = 0.; // shortcut: always the calibration's, as the Python (see its note)
+    double track_pivot_ = 0.; // the calibration's, for a controller whose FK lacks it
     bool commands_ = false, pump_ = false, running_ = false;
     int episode_ = 0;
     std::string task_, state_, problem_; // state_ "": unknown or IMU unhealthy; problem_ "": none

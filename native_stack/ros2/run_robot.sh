@@ -2,8 +2,8 @@
 # The robot stack with its ROS side: kaivuri-control and kaivuri-camera (native), then robot.launch.py.
 #   native_stack/ros2/run_robot.sh [--live-pwm] [--net] [launch args, e.g. gamepad:=auto camera_hz:=30]
 # PWM stays dry unless --live-pwm. Capture settings come from config/heightmap_pipeline.json as in record_native.py.
-# Cameras, ROS domains and rates come from the machine profile (KAIVURI_PROFILE, default
-# configuration_files/profiles/jetson/profile.yaml). Needs /opt/ros/jazzy and the colcon workspace (KAIVURI_ROS_WS,
+# Calibration, cameras, ROS domains and rates come from the machine profile folder (KAIVURI_PROFILE, default
+# configuration_files/profiles/jetson). Needs /opt/ros/jazzy and the colcon workspace (KAIVURI_ROS_WS,
 # default ~/kp-ros-ws). The stack runs board-only on ros.local_domain: depth and clouds would fill the network. --net
 # adds a domain_bridge that republishes only net_bridge.yaml's topics (heightmaps, state, TF) to ros.network_domain;
 # DDS sends a topic over the network only while something there subscribes to it.
@@ -34,6 +34,7 @@ set -m
 PIDS=() LAUNCH=
 stop() {
   trap - EXIT INT TERM
+  set +e  # a launch that is already gone fails its kill; the controller and cameras must still be stopped
   if [ -n "$LAUNCH" ]; then
     kill -INT "$LAUNCH" 2>/dev/null
     for _ in $(seq 50); do kill -0 "$LAUNCH" 2>/dev/null || break; sleep .2; done
@@ -43,7 +44,7 @@ stop() {
 }
 trap stop EXIT
 trap 'exit 130' INT TERM
-"$NATIVE/build/kaivuri-control" --profile "$NATIVE/../configuration_files/profiles/jetson" \
+"$NATIVE/build/kaivuri-control" --profile "$PROFILE" \
   --safety "$NATIVE/config/safety.yaml" --socket "$RT/control.sock" --control-hz "$CONTROL_HZ" \
   --serial /dev/ttyACM0 "${PWM[@]}" &
 PIDS+=($!)

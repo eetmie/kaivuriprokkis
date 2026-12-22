@@ -11,6 +11,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import socket
 import time
 
 from native_sessions import recording_paths
@@ -168,7 +169,7 @@ def main():
     p.add_argument('--cloud-stride', type=int, default=2, help='depth pixel step for the 3D point cloud')
     p.add_argument('--depth-range-mm', type=float, nargs=2, default=(150, 1500), help='depth colormap range')
     args = p.parse_args()
-    if args.episode_index < 0 or not math.isfinite(args.max_fps) or not 0 < args.max_fps <= 90 or not 1 <= args.jpeg_quality <= 100:
+    if args.episode_index < 0 or not math.isfinite(args.max_fps) or not 0 < args.max_fps <= 90 or not 1 <= args.jpeg_quality <= 100 or args.cloud_stride < 1:
         p.error('invalid preview limits')
     if args.camera_file:
         if len(args.camera_file) != 2 or not args.socket or not args.library:
@@ -209,7 +210,8 @@ def main():
     else:
         uri = rr.serve_grpc(grpc_port=args.grpc_port, server_memory_limit='256MB', default_blueprint=blueprint)
         rr.serve_web_viewer(web_port=args.web_port, open_browser=False, connect_to=uri)
-        print(f'Browser: http://192.168.0.108:{args.web_port}/?url=rerun%2Bhttp://192.168.0.108:{args.grpc_port}/proxy', flush=True)
+        host = socket.gethostname()
+        print(f'Browser: http://{host}:{args.web_port}/?url=rerun%2Bhttp://{host}:{args.grpc_port}/proxy', flush=True)
     if args.camera_file:
         print(f'Direct camera/status preview active; camera 1 display rotation={180 if args.rotate_camera1 else 0} degrees; recording is independent.', flush=True)
         source = camera_rows(args.camera_file, args.socket, args.library, args.max_fps)

@@ -11,6 +11,7 @@ is left out: the bridge publishes world -> lower_carriage with the measured chas
 base frame (ground origin, z up), so map heights are above the ground reference.
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ import subprocess
 import sys
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -57,23 +58,25 @@ def nodes(context):
     projection = json.loads(open(os.path.join(NATIVE, "config", "heightmap_pipeline.json")).read())["projection"]
     revision = subprocess.run(["git", "-C", NATIVE, "describe", "--always", "--dirty"], capture_output=True,
                               text=True).stdout.strip() or "unknown"
+    # The nodes need each other: when one dies the launch ends, and run_robot.sh then stops the controller and cameras.
+    node = functools.partial(Node, on_exit=Shutdown(reason="a robot stack node exited"))
     return [
-        Node(package="kaivuri_bridge", executable="kaivuri_bridge", name="kaivuri_bridge", output="screen",
+        node(package="kaivuri_bridge", executable="kaivuri_bridge", name="kaivuri_bridge", output="screen",
              parameters=[{"socket": os.path.join(runtime, "control.sock"), "frames": os.path.join(runtime, "cameras"),
                           "profile": profile_path, "adapter_info": adapter_info(json.load(open(profile_path))),
                           "calibration": calibration, "gamepad": arg("gamepad"),
                           "camera_hz": float(arg("camera_hz")), "depth_hz": float(arg("map_hz")),
                           "state_hz": float(arg("state_hz")), "commands": arg("commands") == "true"}, wall]),
-        Node(package="robot_state_publisher", executable="robot_state_publisher",
+        node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[{"robot_description": urdf}, wall]),
         # Stride 4 and the arm rules as the native mapper (config/heightmap_pipeline.json), so the maps match it.
         # The bridge sets the map rate (newest depth frame per tick, as the native logger); depth_to_cloud's own cap
         # sits above it, or ticks 167 ms apart on the 30 fps grid would be dropped.
-        Node(package="excavator_depth_to_cloud", executable="depth_to_cloud", name="depth_to_cloud",
+        node(package="excavator_depth_to_cloud", executable="depth_to_cloud", name="depth_to_cloud",
              parameters=[depth_to_cloud_params(calibration, scratchpad, os.path.join(runtime, "arm_grids.bin")),
                          {"max_rate_hz": 2 * float(arg("map_hz")), "stride": projection["stride"]}, wall],
              output="screen"),
-        Node(package="excavator_maps", executable="excavator_maps", name="excavator_maps",
+        node(package="excavator_maps", executable="excavator_maps", name="excavator_maps",
              parameters=[{"fastdem_config": os.path.join(HEIGHTMAPS, "fastdem.yaml"),
                           "arm_min_view_deg": float(projection["arm_min_view_deg"]),
                           "arm_min_forward_m": float(projection["arm_min_forward_m"]),

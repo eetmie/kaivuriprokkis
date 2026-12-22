@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 
-from client import RUNTIME_DIR, Client, stop
+from client import RUNTIME_DIR, Client, stop, stop_on_signals
 from measure import percentile, process_snapshot, system_snapshot
 
 
@@ -94,7 +94,7 @@ def summarize(output, samples):
                             "cpu_percent_one_core": 100 * (values[-1]["cpu_seconds"] - values[0]["cpu_seconds"]) / elapsed if elapsed else 0}
     statuses = [s["control_status"] for s in steady if "control_status" in s]
     camera_report = summarize_camera(output / "camera-timestamps.csv", window)
-    for match in re.finditer(r"serial=(\d+) received=(\d+) busy_drops=(\d+) counter_gaps=(\d+) counter_resets=(\d+)", (output / "camera.log").read_text()):
+    for match in re.finditer(r"serial=(\d+) received=(\d+) busy_drops=(\d+) busy_retries=\d+ counter_gaps=(\d+) counter_resets=(\d+)", (output / "camera.log").read_text()):
         if match[1] in camera_report:
             camera_report[match[1]]["capture_totals_including_load"] = {
                 "received": int(match[2]), "writer_busy_drops": int(match[3]),
@@ -307,6 +307,7 @@ if __name__ == "__main__":
     parser.add_argument("--parity-cosine", type=float, help="fixture gate override (pi05_openpi_state); needs --parity-max-abs")
     parser.add_argument("--parity-max-abs", type=float)
     args = parser.parse_args()
+    stop_on_signals()
     if len(args.camera) != 2 or any(len(c.split(":")) != 2 for c in args.camera):
         parser.error("select two cameras using SERIAL:IR_INDEX")
     if not 0 < args.duration_s <= 3600 or not 0 <= args.rt_priority <= 80:

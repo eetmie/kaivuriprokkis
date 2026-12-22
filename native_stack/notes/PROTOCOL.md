@@ -38,6 +38,7 @@ Status JSON is bounded to 8192 bytes; clients must receive a whole `SOCK_SEQPACK
 | `fk_joint_quat_wxyz` | Each joint's local axis-angle rotation relative to its pre-rotation joint frame; excludes fixed translations |
 | `fk_link_quat_wxyz`, `fk_link_quat_upper_wxyz` | Orientation after each joint's rotation, in base and upper frames; final row equals the corresponding tool quaternion |
 | `fk_cabin_tilt`, `fk_link_roll` | The active `robot.level_frame` options |
+| `fk_tilt_pivot_m` | `robot.level_frame.tilt_pivot_dist` the base frame already includes; 0 = tilts about the ground origin. A consumer must not shift by the track end again when it is above 0 |
 | `cabin_roll_rad`, `cabin_pitch_rad` | Cabin attitude from the cabin ('base' role) IMU's gravity, about carriage +X and +Y |
 | `cabin_tilt_quat_wxyz` | Tilt applied to the base frame: the cabin IMU's swing after removing its twist about the slew axis (the slew angle); identity when `cabin_tilt` is off |
 | `link_roll_rad` | Per joint, the link's roll about its own +X relative to its parent IMU, from gravity: hinge play/flex or mounting error. 0 for slew and for links within about 11 degrees of vertical, where gravity cannot see it. Applied to the chain only with `link_roll: true` |

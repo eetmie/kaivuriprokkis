@@ -406,6 +406,8 @@ int main(int argc, char **argv) {
                     (auto_episodes <= 1 || auto_seconds > 0) && std::isfinite(auto_sine) &&
                     auto_sine >= 0 && auto_sine <= 1 && (auto_sine <= 0 || auto_seconds > 0),
                 "invalid recorder arguments");
+        // Frames are at least 0.7 / fps apart, so a shorter limit would stop every take.
+        require(max_age_ms > 700. / fps, "--max-age-ms must exceed 700 / fps");
         Control control(socket);
         auto initial = YAML::Load(control.status());
         require(bool(initial["applied_action"]),

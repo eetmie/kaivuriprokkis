@@ -225,7 +225,7 @@ class Bridge(Node):
             self.create_subscription(Float32MultiArray, 'excavator/command', self.on_command, 1)
         from vla_operator import Pad, find_pad
         path = find_pad(a.gamepad) if live else None
-        self.pad, self.task, self.episode, self.running = Pad(path) if path else None, a.task, 0, False
+        self.pad, self.task, self.episode, self.running = Pad(path) if path else None, live and a.task, 0, False
         self.pub_episode = self.create_publisher(String, 'excavator/episode',
                                                  QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_timer(1 / a.state_hz, self.poll_state)

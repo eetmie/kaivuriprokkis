@@ -51,13 +51,13 @@ class ExcavatorMaps : public rclcpp::Node {
     resetTf();
 
     const auto maps = rclcpp::QoS(1).reliable();
-    pub_front_ = create_publisher<Image>("/excavator/heightmap", maps);
-    pub_front_image_ = create_publisher<Image>("/excavator/heightmap/image", maps);
-    pub_height_ = create_publisher<Image>("/fastdem/mapping/height", maps);
-    pub_height_image_ = create_publisher<Image>("/fastdem/mapping/image", maps);
-    pub_age_ = create_publisher<Image>("/fastdem/mapping/age", maps);
-    pub_cloud_ = create_publisher<PointCloud2>("/fastdem/mapping/cloud", maps);
-    pub_metadata_ = create_publisher<std_msgs::msg::String>("/excavator/maps/metadata",
+    pub_front_ = create_publisher<Image>("excavator/heightmap", maps);
+    pub_front_image_ = create_publisher<Image>("excavator/heightmap/image", maps);
+    pub_height_ = create_publisher<Image>("fastdem/mapping/height", maps);
+    pub_height_image_ = create_publisher<Image>("fastdem/mapping/image", maps);
+    pub_age_ = create_publisher<Image>("fastdem/mapping/age", maps);
+    pub_cloud_ = create_publisher<PointCloud2>("fastdem/mapping/cloud", maps);
+    pub_metadata_ = create_publisher<std_msgs::msg::String>("excavator/maps/metadata",
                                                             rclcpp::QoS(1).reliable().transient_local());
     tf_out_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     std_msgs::msg::String metadata;
@@ -65,18 +65,18 @@ class ExcavatorMaps : public rclcpp::Node {
     pub_metadata_->publish(metadata);
 
     sub_cabin_ = create_subscription<PointCloud2>(
-        declare_parameter("cabin_topic", std::string("/excavator/cameras/cabin/points")), 2,
+        declare_parameter("cabin_topic", std::string("excavator/cameras/cabin/points")), 2,
         [this](PointCloud2::ConstSharedPtr m) {
           cabin_msg_ = m;
           cabin_wait_ = now_ns();
           tryUpdate();
         });
     sub_arm_ = create_subscription<PointCloud2>(
-        declare_parameter("arm_topic", std::string("/excavator/cameras/arm/points")), 2,
+        declare_parameter("arm_topic", std::string("excavator/cameras/arm/points")), 2,
         [this](PointCloud2::ConstSharedPtr m) { arm_msg_ = m; tryUpdate(); });
     timer_ = create_wall_timer(std::chrono::milliseconds(10), [this] { tryUpdate(); });
     srv_reset_ = create_service<std_srvs::srv::Trigger>(
-        "/fastdem/reset_map", [this](std::shared_ptr<std_srvs::srv::Trigger::Request>,
+        "fastdem/reset_map", [this](std::shared_ptr<std_srvs::srv::Trigger::Request>,
                                      std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
           mapper_->reset();
           res->success = true;
@@ -227,6 +227,7 @@ class ExcavatorMaps : public rclcpp::Node {
         *z = h;
         ++x, ++y, ++z;
       }
+    cloud.is_dense = true;  // unknown cells are left out above
     pub_cloud_->publish(cloud);
   }
 

@@ -4,7 +4,7 @@
 //
 // Published (wall-clock stamps; frames from the shared URDF):
 //   /joint_states, /excavator/joint_angles, /excavator/feedback_healthy, /excavator/adapter_info (1 Hz)
-//   /excavator/cameras/<name>/image_raw (IR mono8), .../depth/{image_raw,camera_info} (16UC1 mm)
+//   /excavator/cameras/<name>/{image_raw,camera_info} (IR mono8), .../depth/{image_raw,camera_info} (16UC1 mm)
 //   /tf world -> lower_carriage (measured chassis tilt), /tf_static camera frames (with calibration)
 //   /excavator/episode with a gamepad: A starts an episode / ends it as a success, B ends it as a failure
 // commands: /excavator/command [slew, lift, tilt, scoop] in [-1, 1] -> native DRIVE on this one connection. The
@@ -93,7 +93,9 @@ class Reader {
 struct IrCamera {
     std::string frame;
     std::unique_ptr<Reader> reader;
+    CameraInfo info;
     rclcpp::Publisher<Image>::SharedPtr pub;
+    rclcpp::Publisher<CameraInfo>::SharedPtr pub_info; // null without kaivuri-camera --depth (no intrinsics)
 };
 
 struct DepthCamera {
@@ -106,6 +108,20 @@ struct DepthCamera {
     rclcpp::Publisher<Image>::SharedPtr pub;
     rclcpp::Publisher<CameraInfo>::SharedPtr pub_info;
 };
+
+// kaivuri-camera's intrinsics (SDK values of rectified, unrotated pixels) for the published pixels: turned with them.
+CameraInfo camera_info(const YAML::Node &i, bool turned) {
+    const uint32_t w = i["width"].as<uint32_t>(), h = i["height"].as<uint32_t>();
+    const double fx = i["fx"].as<double>(), fy = i["fy"].as<double>();
+    const double ppx = turned ? w - 1 - i["ppx"].as<double>() : i["ppx"].as<double>();
+    const double ppy = turned ? h - 1 - i["ppy"].as<double>() : i["ppy"].as<double>();
+    CameraInfo m;
+    m.width = w, m.height = h, m.distortion_model = "plumb_bob", m.d.assign(5, 0.);
+    m.k = {fx, 0., ppx, 0., fy, ppy, 0., 0., 1.};
+    m.r = {1., 0., 0., 0., 1., 0., 0., 0., 1.};
+    m.p = {fx, 0., ppx, 0., 0., fy, ppy, 0., 0., 0., 1., 0.};
+    return m;
+}
 
 std::string first_joystick() {
     std::vector<std::string> found;
@@ -160,23 +176,17 @@ class Bridge : public rclcpp::Node {
             if (!fs::exists(path)) // kaivuri-camera without --depth
                 continue;
             const auto c = YAML::LoadFile(fs::path(path).replace_extension(".json"));
-            const auto i = c["depth_intrinsics"];
-            const uint32_t w = i["width"].as<uint32_t>(), h = i["height"].as<uint32_t>();
-            const double fx = i["fx"].as<double>(), fy = i["fy"].as<double>();
             // The camera frame is turned with the published pixels (static TF), so is the principal point.
-            const double ppx = turned ? w - 1 - i["ppx"].as<double>() : i["ppx"].as<double>();
-            const double ppy = turned ? h - 1 - i["ppy"].as<double>() : i["ppy"].as<double>();
+            ir.info = camera_info(c["ir_intrinsics"], turned);
+            ir.pub_info = create_publisher<CameraInfo>(topic + "/camera_info", 2);
             auto &d = depth_.emplace_back();
             d.frame = ir.frame;
             d.reader = std::make_unique<Reader>(path);
             // kaivuri-camera --rotate-180 turns depth as well as IR: turn the pixels only if the store differs.
             d.rotate = turned != (c["rotation_deg"] && c["rotation_deg"].as<int>() == 180);
             d.mm = c["depth_scale_m"].as<double>() * 1e3;
-            d.z.resize(size_t(w) * h);
-            d.info.width = w, d.info.height = h, d.info.distortion_model = "plumb_bob", d.info.d.assign(5, 0.);
-            d.info.k = {fx, 0., ppx, 0., fy, ppy, 0., 0., 1.};
-            d.info.r = {1., 0., 0., 0., 1., 0., 0., 0., 1.};
-            d.info.p = {fx, 0., ppx, 0., 0., fy, ppy, 0., 0., 0., 1., 0.};
+            d.info = camera_info(c["depth_intrinsics"], turned);
+            d.z.resize(size_t(d.info.width) * d.info.height);
             d.pub = create_publisher<Image>(topic + "/depth/image_raw", 2);
             d.pub_info = create_publisher<CameraInfo>(topic + "/depth/camera_info", 2);
         }
@@ -416,6 +426,11 @@ class Bridge : public rclcpp::Node {
             m->header.stamp = stamp;
             m->header.frame_id = cam.frame;
             m->height = meta.height, m->width = meta.width, m->encoding = "mono8", m->step = meta.width;
+            if (cam.pub_info) {
+                auto info = std::make_unique<CameraInfo>(cam.info);
+                info->header = m->header;
+                cam.pub_info->publish(std::move(info));
+            }
             cam.pub->publish(std::move(m));
         }
     }

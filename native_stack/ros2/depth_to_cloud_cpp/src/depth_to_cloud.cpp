@@ -87,7 +87,7 @@ struct Camera {
 };
 
 std::string topic(const std::string& camera, const std::string& leaf) {
-  return "/excavator/cameras/" + camera + "/" + leaf;
+  return "excavator/cameras/" + camera + "/" + leaf;
 }
 
 // k(u, v) per published pixel, exactly as sand_height.py's depth_basis(...) @ coeffs.

@@ -16,6 +16,7 @@ topics:
   excavator/maps/metadata: {type: std_msgs/msg/String}
   excavator/episode: {type: std_msgs/msg/String}
   joint_states: {type: sensor_msgs/msg/JointState}
+  excavator/applied_command: {type: std_msgs/msg/Float32MultiArray}
   excavator/joint_angles: {type: std_msgs/msg/Float32MultiArray}
   excavator/feedback_healthy: {type: std_msgs/msg/Bool}
   excavator/adapter_info: {type: std_msgs/msg/String}

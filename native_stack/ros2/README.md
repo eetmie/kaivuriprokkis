@@ -29,6 +29,7 @@ Rates are `run_robot.sh`'s, from the machine profile (`state_hz`, `camera_hz`, `
 | Topic | Type | Rate | Notes |
 | --- | --- | --- | --- |
 | `/joint_states` | `sensor_msgs/JointState` | 100 Hz | URDF joints `revolute_carriage, revolute_lift, revolute_tilt, revolute_tool` (rad), for `robot_state_publisher` |
+| `/excavator/applied_command` | `std_msgs/Float32MultiArray` | 100 Hz | `[slew, lift, tilt, scoop]` in [-1, 1], signs as `/excavator/command`: the demand the controller drives the valves with, whoever commands it (gamepad, policy, this bridge). One after each `/joint_states`, from the same controller status |
 | `/excavator/joint_angles` | `std_msgs/Float32MultiArray` | 100 Hz | contract `[slew, lift, tilt, scoop]` in [-1, 1]; not published while unhealthy |
 | `/excavator/feedback_healthy` | `std_msgs/Bool` | 100 Hz | no controller fault, IMUs healthy, FK valid, angles inside the profile bounds |
 | `/excavator/adapter_info` | `std_msgs/String` | 1 Hz | `interface_id`, `calibration_id` derived from `kaivuri.profile.json` as the shared stack does |
@@ -37,6 +38,10 @@ Rates are `run_robot.sh`'s, from the machine profile (`state_hz`, `camera_hz`, `
 | `/excavator/cameras/{cabin,arm}/depth/{image_raw,camera_info}` | `Image` 16UC1 mm, `CameraInfo` | 5 Hz | cameras started with `--depth`; finer camera depth units are converted to mm |
 | `/excavator/episode` | `std_msgs/String` JSON, latched | on the pad | A starts an episode of `--task` or ends it as a success, B ends it as a failure |
 | `/tf_static` | | | with `--calibration`: the depth frames of both cameras on `upper_carriage` / `tilt_boom` |
+
+`applied_command` is `applied_action` of the controller status: the driver's row after the controller's own gates
+(slew is 0 without `--enable-slew`), before the valve curves and ramps. It fades to 0 while `decaying` and is 0 in every
+other state but `armed`. A dry controller reports it too. The pump is not in it.
 
 ## Commands, height map and a policy (2026-11-16)
 

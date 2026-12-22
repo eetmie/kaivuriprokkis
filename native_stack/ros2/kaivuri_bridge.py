@@ -7,6 +7,8 @@ viewer, recorder and policy node works on either. Read-only (STATUS polls only) 
 
 Published (wall-clock stamps; frames from the shared URDF, sim-scratchpad ros2/urdf):
   /joint_states                      URDF joint positions (rad) for robot_state_publisher
+  /excavator/applied_command         the controller's valve demand [slew, lift, tilt, scoop], whoever drives it, signs
+                                     as /excavator/command; one per /joint_states, from the same status
   /excavator/joint_angles            excavator-vla contract v1: [slew, lift, tilt, scoop] in [-1, 1]
   /excavator/feedback_healthy        controller not faulted, IMUs healthy, FK valid, angles in bounds
   /excavator/adapter_info            {interface_id, calibration_id} from the profile, 1 Hz
@@ -79,6 +81,12 @@ def quat_matrix(w, x, y, z):
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
                      [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def axis_values(v):
+    m = Float32MultiArray(data=v.astype(np.float32).tolist())
+    m.layout.dim = [MultiArrayDimension(label=','.join(AXES), size=4, stride=4)]
+    return m
 
 
 def chassis_transform(status, track_pivot_m):
@@ -207,12 +215,16 @@ class Bridge(Node):
         self.source, self.profile = source, profile
         norm = profile['normalization']['joint_angles']
         self.lo, self.hi, self.sign = np.array(norm['min']), np.array(norm['max']), np.array(profile['native_angle_sign'])
+        self.command_sign = np.array(profile['native_command_sign'], float)
+        if (np.abs(self.command_sign) != 1).any():  # or applied_command is not on_command's inverse
+            raise ValueError('native_command_sign must be 1 or -1 on every axis')
         names = ('slew', 'lift', 'tilt', 'scoop')
         self.info = json.dumps({'interface_id': digest({'version': 1, 'names': names, 'cameras': profile['cameras'],
                                                        'state': 'bounded_position_or_track_velocity_minus1_plus1',
                                                        'action': 'signed_actuation_minus1_plus1_zero_neutral'}),
                                 'calibration_id': digest(profile)})
         self.pub_joints = self.create_publisher(JointState, 'joint_states', 10)
+        self.pub_applied = self.create_publisher(Float32MultiArray, 'excavator/applied_command', 10)
         self.pub_angles = self.create_publisher(Float32MultiArray, 'excavator/joint_angles', 10)
         self.pub_health = self.create_publisher(Bool, 'excavator/feedback_healthy', 10)
         self.pub_info = self.create_publisher(String, 'excavator/adapter_info', 10)
@@ -221,7 +233,6 @@ class Bridge(Node):
         live = a.mode == 'live'
         self.commands, self.state, self.last_command, self.pump = live and a.commands, None, None, False
         if self.commands:
-            self.command_sign = np.array(profile['native_command_sign'], float)
             self.create_subscription(Float32MultiArray, 'excavator/command', self.on_command, 1)
         from vla_operator import Pad, find_pad
         path = find_pad(a.gamepad) if live else None
@@ -310,6 +321,8 @@ class Bridge(Node):
         q[0] = math.remainder(q[0], 2 * math.pi)
         js = JointState(); js.header.stamp = stamp; js.name = list(URDF_JOINTS)
         js.position = (q + URDF_OFFSET).tolist(); self.pub_joints.publish(js)
+        # It has no stamp: it belongs to the joint_states before it.
+        self.pub_applied.publish(axis_values(self.command_sign * s['applied_action'][:4]))
         chassis = chassis_transform(s, self.track_pivot)
         if chassis is not None:
             m = TransformStamped(); m.header.stamp = stamp
@@ -326,9 +339,7 @@ class Bridge(Node):
             self.problem = problem
         self.pub_health.publish(Bool(data=problem is None))
         if problem is None:  # the contract rejects out-of-range state rather than clipping it
-            m = Float32MultiArray(data=v.astype(np.float32).tolist())
-            m.layout.dim = [MultiArrayDimension(label=','.join(AXES), size=4, stride=4)]
-            self.pub_angles.publish(m)
+            self.pub_angles.publish(axis_values(v))
 
     def poll_images(self):
         now = self.get_clock().now()

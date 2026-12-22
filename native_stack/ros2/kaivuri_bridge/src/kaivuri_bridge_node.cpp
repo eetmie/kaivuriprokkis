@@ -4,6 +4,7 @@
 //
 // Published (wall-clock stamps; frames from the shared URDF):
 //   /joint_states, /excavator/joint_angles, /excavator/feedback_healthy, /excavator/adapter_info (1 Hz)
+//   /excavator/applied_command: the controller's valve demand, whoever drives it, signs as /excavator/command
 //   /excavator/cameras/<name>/{image_raw,camera_info} (IR mono8), .../depth/{image_raw,camera_info} (16UC1 mm)
 //   /tf world -> lower_carriage (measured chassis tilt), /tf_static camera frames (with calibration)
 //   /excavator/episode with a gamepad: A starts an episode / ends it as a success, B ends it as a failure
@@ -57,6 +58,14 @@ bool flag(const YAML::Node &s, const char *key) { return s[key] && !s[key].IsNul
 void set_transform(TransformStamped &m, const Eigen::Vector3d &t, double x, double y, double z, double w) {
     m.transform.translation.x = t.x(), m.transform.translation.y = t.y(), m.transform.translation.z = t.z();
     m.transform.rotation.x = x, m.transform.rotation.y = y, m.transform.rotation.z = z, m.transform.rotation.w = w;
+}
+
+std_msgs::msg::Float32MultiArray axis_values(const std::array<double, 4> &v) {
+    std_msgs::msg::Float32MultiArray m;
+    m.data.assign(v.begin(), v.end());
+    m.layout.dim.resize(1);
+    m.layout.dim[0].label = kAxes, m.layout.dim[0].size = 4, m.layout.dim[0].stride = 4;
+    return m;
 }
 
 // The newest frame of a kaivuri-camera store, each once and at most 0.5 s old.
@@ -153,9 +162,12 @@ class Bridge : public rclcpp::Node {
             lo_[i] = norm["min"][i].as<double>(), hi_[i] = norm["max"][i].as<double>();
             sign_[i] = profile["native_angle_sign"][i].as<double>();
             command_sign_[i] = profile["native_command_sign"][i].as<double>();
+            if (std::abs(command_sign_[i]) != 1) // or applied_command is not on_command's inverse
+                throw std::runtime_error("native_command_sign must be 1 or -1 on every axis");
         }
 
         pub_joints_ = create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
+        pub_applied_ = create_publisher<std_msgs::msg::Float32MultiArray>("excavator/applied_command", 10);
         pub_angles_ = create_publisher<std_msgs::msg::Float32MultiArray>("excavator/joint_angles", 10);
         pub_health_ = create_publisher<std_msgs::msg::Bool>("excavator/feedback_healthy", 10);
         pub_info_ = create_publisher<std_msgs::msg::String>("excavator/adapter_info", 10);
@@ -347,15 +359,18 @@ class Bridge : public rclcpp::Node {
                 disarm(stale ? "command timeout" : "IMU unhealthy");
         }
         const auto stamp = now();
-        std::array<double, 4> q, v;
-        for (int i = 0; i < 4; ++i)
+        std::array<double, 4> q, v, applied;
+        for (int i = 0; i < 4; ++i) {
             q[i] = s["angles_rad"][i].as<double>();
+            applied[i] = command_sign_[i] * s["applied_action"][i].as<double>();
+        }
         q[0] = std::remainder(q[0], 2 * M_PI);
         sensor_msgs::msg::JointState js;
         js.header.stamp = stamp, js.name = kUrdfJoints;
         for (int i = 0; i < 4; ++i)
             js.position.push_back(q[i] + kUrdfOffset[i]);
         pub_joints_->publish(js);
+        pub_applied_->publish(axis_values(applied)); // it has no stamp: it belongs to the joint_states before it
         publish_chassis(s, stamp);
 
         std::string out;
@@ -380,14 +395,8 @@ class Bridge : public rclcpp::Node {
         std_msgs::msg::Bool healthy;
         healthy.data = problem.empty();
         pub_health_->publish(healthy);
-        if (problem.empty()) { // the contract rejects out-of-range state rather than clipping it
-            std_msgs::msg::Float32MultiArray m;
-            for (double x : v)
-                m.data.push_back(float(x));
-            m.layout.dim.resize(1);
-            m.layout.dim[0].label = kAxes, m.layout.dim[0].size = 4, m.layout.dim[0].stride = 4;
-            pub_angles_->publish(m);
-        }
+        if (problem.empty()) // the contract rejects out-of-range state rather than clipping it
+            pub_angles_->publish(axis_values(v));
     }
 
     // world (the native level base: ground origin, z up) -> URDF lower_carriage from the measured chassis tilt. As
@@ -474,7 +483,7 @@ class Bridge : public rclcpp::Node {
     uint64_t last_command_ns_ = 0;
     std_msgs::msg::String info_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub_joints_;
-    rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr pub_angles_;
+    rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr pub_applied_, pub_angles_;
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_health_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_info_, pub_episode_;
     rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr command_sub_;

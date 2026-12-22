@@ -213,6 +213,10 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < 3; ++i)
             pids[i] = collection::Pid(robot.gains[i]);
         bool active = false, use_pid = false, pump = false, input_valid = true;
+        // The same sticks mean valves with the controller off, so they drive again only once
+        // centered.
+        bool released = true;
+        const char *stopped = nullptr; // why the controller stopped in this tick
         std::array<bool, 8> previous{};
         if (pad)
             previous = buttons(*pad);
@@ -222,10 +226,12 @@ int main(int argc, char **argv) {
         RunSummary summary;
         uint64_t tick = 0, missed = 0, first = monotonic_ns(), next = first, record_begin = 0,
                  run = 0, step = 0, clamped_until = 0, elapsed = 1;
-        const auto pause = [&](const char *why) {
+        const auto pause = [&](const char *why, bool takeover = false) {
             if (active) {
                 std::cout << "[POLICY] Controller off: " << why << '\n' << std::flush;
                 summary.print();
+                released = takeover;
+                stopped = why;
             }
             active = false;
             valves = {};
@@ -277,7 +283,7 @@ int main(int argc, char **argv) {
                 Input input;
                 const auto selected = motion;
                 const double speed = options.speed;
-                const char *reason = "idle";
+                stopped = nullptr;
                 if (pad && input_valid) {
                     try {
                         read_pad(*pad, previous, o.slew, input);
@@ -375,7 +381,7 @@ int main(int argc, char **argv) {
                               : !input_valid ? "gamepad lost"
                                              : "pump off");
                     else if (motion != Motion::Sticks && any(input.manual))
-                        pause("sticks moved");
+                        pause("sticks moved", true);
                     else if (std::hypot(gap[0], gap[1]) > o.max_error ||
                              std::abs(gap[2]) > o.max_angle)
                         pause("too far behind the target");
@@ -385,15 +391,12 @@ int main(int argc, char **argv) {
                         pause("a joint moves too fast");
                     else if (reference.finished())
                         pause("done");
-                    if (!active)
-                        reason = "stopped";
                 }
 
                 // Drive: the controller, or the sticks straight to the valves.
                 const auto step_begin = monotonic_ns();
                 const bool steering = active && motion == Motion::Sticks;
                 if (active) {
-                    reason = "running";
                     if (steering)
                         reference.steer({options.speed * input.sticks[0],
                                          options.speed * input.sticks[1],
@@ -419,8 +422,11 @@ int main(int argc, char **argv) {
                 Commands manual{}, assist{}, command{};
                 if (active)
                     std::copy(valves.begin(), valves.end(), assist.begin() + 1);
-                else if (input_valid)
-                    manual = command = input.manual;
+                else if (input_valid) {
+                    released = released || !any(input.manual);
+                    if (released)
+                        manual = command = input.manual;
+                }
                 collection::GuardResult guarded;
                 if (active) {
                     guarded = guard.apply(arm, arm_rates, valves, fresh);
@@ -433,7 +439,7 @@ int main(int argc, char **argv) {
                 frame.pid = use_pid;
                 frame.clamped = active && reference.clamped();
                 frame.motion = motion;
-                frame.reason = reason;
+                frame.reason = active ? "running" : stopped ? stopped : "idle";
                 frame.speed = options.speed;
                 frame.q = q;
                 frame.rates = rates;

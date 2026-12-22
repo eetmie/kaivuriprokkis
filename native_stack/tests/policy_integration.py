@@ -181,13 +181,19 @@ def main():
             machine.held = True   # something holds the arm: the target waits for it
             time.sleep(1.5)
             machine.held = False
-            send(p, "sticks 0 0 0"); time.sleep(.6)
+            send(p, "sticks 0 0 0\nmanual 0 .3 0 0"); time.sleep(.6)
+            send(p, "control"); time.sleep(.4)   # off with a stick held: it must not drive the valve
+            send(p, "manual 0 0 0 0"); time.sleep(.2)
+            send(p, "manual 0 .2 0 0"); time.sleep(.3)
         assert "Edge of the arm's range" in seen["out"] and seen["out"].count("Controller off") == 1, seen["out"]
         rows = [r for r in recordings(root / "sticks") if r["imu_valid"] == "1"]
         limits = json.loads((args.controller / "controller.json").read_text())["geometry"]["limits"]
         for i, joint in enumerate(JOINTS):
             values = [float(r[f"q_{joint}"]) for r in rows]
             assert limits[i][0] < min(values) and max(values) < limits[i][1], (joint, min(values), max(values))
+        assert sum(r["reason"] == "Start pressed" for r in rows) == 1
+        lift = {float(r["combined_cmd_lift"]) for r in rows if r["active"] == "0"}
+        assert lift == {0, .2}, f"held stick drove the valve after the controller stopped: {lift}"
         assert max(map(error_mm, rows)) < 30 and sum(r["clamped"] == "1" for r in rows) > 50
     print("policy collector ok")
 

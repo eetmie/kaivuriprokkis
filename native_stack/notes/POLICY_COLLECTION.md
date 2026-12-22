@@ -28,7 +28,8 @@ valves alone.
 | B | trained controller or the profile's joint PID, for comparison |
 
 With the controller off, the sticks drive the valves directly, like in `kaivuri-mlp-collect` (`--enable-slew` adds
-slew). With it on:
+slew). They are the same sticks, so after the controller stops they do nothing until you have let go of them once.
+With it on:
 
 - **sticks**: the left stick moves the bucket edge out/in and up/down, the triggers turn the bucket. The target stops at
   the edge of the arm's range and waits for an arm that is held back.
@@ -38,14 +39,15 @@ slew). With it on:
 The controller also stops when it falls 30 mm or 15 degrees behind, when the IMUs or the gamepad drop out, and when a
 joint moves faster than 2 rad/s. After every run it prints the speed, how even it was, and the path error.
 
-Digging? Record it separately, with `--suffix dig`. Contact slows the arm in a way the valves do not show, so it does not
+Digging? Record it separately, with `--suffix dig --max-error-mm 40`: a target that waits for the arm stays up to 30 mm
+ahead, so the default stop would trip on every bump. Contact slows the arm in a way the valves do not show, so it does not
 belong in the free-air model. It is useful for making the controller tougher.
 
 ## Files
 
 The usual `drive_log`, `imu_raw`, `excitation` and `session` files ([MLP_RECORDING.md](MLP_RECORDING.md)), plus
 `policy_control_*.csv` with one row per drive row: motion, speed, target and measured edge, reference rates, stick
-positions and the valves the controller asked for. `control_source` tells who drove.
+positions and the valves the controller asked for. `control_source` tells who drove, `reason` why the controller stopped.
 
 ## Another controller
 

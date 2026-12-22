@@ -20,7 +20,7 @@ import tempfile
 import time
 import uuid
 
-from client import stop
+from client import stop, stop_on_signals
 from native_sessions import check_resume
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -41,9 +41,7 @@ def wait_for(path, process, timeout=15):
 
 
 def main():
-    # A launcher started in the background by a non-interactive shell inherits an ignored
-    # SIGINT; restore it so a scripted stop still saves the active take and shuts down.
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    stop_on_signals()   # a scripted stop still saves the active take and shuts down
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--session', type=Path, required=True, help='raw session directory; new unless --resume')
     p.add_argument('--resume', action='store_true', help='append a new recording run to an existing session')
@@ -84,10 +82,10 @@ def main():
     p.add_argument('--exposure-us', type=float)
     p.add_argument('--gain', type=float)
     p.add_argument('--synthetic', action='store_true', help='simulated cameras and IMUs, dry only')
-    p.add_argument('--bench-seconds', type=float, help='automatic zero-command recording, dry only')
+    p.add_argument('--bench-seconds', type=float, help='automatic zero-command recording, pump off; live PWM unless --dry')
     p.add_argument('--bench-episodes', type=int, default=1, help='automatic takes in one bench session')
     p.add_argument('--bench-sine', type=float, default=0,
-                   help='dry bench only: per-joint sine command amplitude in (0, 1] instead of zero commands')
+                   help='bench: per-joint sine command amplitude in (0, 1] instead of zero commands')
     args = p.parse_args()
     heightmaps = args.depth == 'heightmaps'
     hm_tools = SOURCE / 'heightmaps'

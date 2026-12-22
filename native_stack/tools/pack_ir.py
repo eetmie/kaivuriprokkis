@@ -1,4 +1,4 @@
-"""Pack a session's raw IR streams (episode-*.ready/camN.y8) into AV1 video, offline, after recording.
+"""Pack a session's raw IR streams (episode-*.ready/camN.y8, resumed runs included) into AV1 video, offline, after recording.
 
     pack_ir.py SESSION [--threads 3]
 
@@ -10,12 +10,14 @@ An episode already packed with the right frame count is skipped; a partial or st
 """
 
 import argparse
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
 from export_episodes import frame_rows
+from native_sessions import committed_episodes
 
 SUFFIX = ".ir.av1.mkv"
 
@@ -23,6 +25,11 @@ SUFFIX = ".ir.av1.mkv"
 def frame_size(episode, camera):
     info = next(frame_rows(episode))[camera]
     return info["height"], info["width"]
+
+
+def frame_rate(episode):
+    session = episode.parent / "session.json"   # bare episode folders have none
+    return json.loads(session.read_text())["fps"] if session.exists() else 30
 
 
 def packed_frames(path):
@@ -35,7 +42,7 @@ def packed_frames(path):
         return -1
 
 
-def pack(raw_path, size, threads):
+def pack(raw_path, size, fps, threads):
     import av
 
     raw = np.memmap(raw_path, np.uint8, "r").reshape(-1, *size)
@@ -44,7 +51,7 @@ def pack(raw_path, size, threads):
         return f"{out_path}: already packed"
     tmp = out_path.with_name(out_path.name + ".part")
     with av.open(str(tmp), "w", format="matroska") as out:
-        stream = out.add_stream("libsvtav1", rate=30)
+        stream = out.add_stream("libsvtav1", rate=fps)
         stream.height, stream.width = size
         stream.pix_fmt = "yuv420p"
         stream.options = {"crf": "30", "preset": "10", "svtav1-params": f"lp={threads}"}
@@ -66,8 +73,8 @@ def main():
     parser.add_argument("session", type=Path)
     parser.add_argument("--threads", type=int, default=3, help="encoder threads per camera (cameras run in parallel)")
     args = parser.parse_args()
-    jobs = [(raw, frame_size(raw.parent, raw.stem))
-            for raw in sorted(args.session.glob("episode-*.ready/cam*.y8"))]
+    jobs = [(raw, frame_size(raw.parent, raw.stem), frame_rate(raw.parent))
+            for episode in committed_episodes(args.session) for raw in sorted(episode.glob("cam*.y8"))]
     if not jobs:
         parser.error(f"no episode-*.ready/cam*.y8 in {args.session}")
     with ThreadPoolExecutor(2) as pool:

@@ -28,11 +28,13 @@ valves alone.
 | B | trained controller or the profile's joint PID, for comparison |
 
 With the controller off, the sticks drive the valves directly, like in `kaivuri-mlp-collect` (`--enable-slew` adds
-slew). They are the same sticks, so after the controller stops they do nothing until you have let go of them once.
+slew on the left stick). The sticks change meaning when the controller starts or stops, so a stick you are holding then does
+nothing on the valves until you have let go of it.
 With it on:
 
-- **sticks**: the left stick moves the bucket edge out/in and up/down, the triggers turn the bucket. The target stops at
-  the edge of the arm's range and waits for an arm that is held back.
+- **sticks**: the left stick moves the bucket edge out/in and up/down, the triggers turn the bucket. With
+  `--enable-slew` the right stick, sideways, drives the slew valve. The target stops at the edge of the arm's range and
+  waits for an arm that is held back.
 - **circle** and **line** start from the current pose. Every start takes the next direction that has room, so just
   press Start again for a different path. Moving a stick takes over. `--radius-mm`, `--line-mm` and `--laps` set the size.
 

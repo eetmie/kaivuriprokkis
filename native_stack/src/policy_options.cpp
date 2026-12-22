@@ -22,7 +22,8 @@ constexpr const char *usage =
     "I2C.\n"
     "A=record/save X=pump Start=controller on/off B=controller/PID D-pad up/down=motion "
     "left/right=speed.\n"
-    "Motions: sticks (left stick moves the edge, triggers turn the bucket), circle, line.\n"
+    "Motions: sticks (left stick moves the edge, triggers turn the bucket,\n"
+    "  right stick slews with --enable-slew), circle, line.\n"
     "With the controller off the sticks drive the valves, as in kaivuri-mlp-collect.\n"
     "Scripted input: start, save, pump, control, pid, motion NAME, speed MM_S, sticks X Z PITCH,\n"
     "  manual SLEW BOOM ARM BUCKET, quit.\n";

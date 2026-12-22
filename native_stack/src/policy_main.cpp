@@ -26,7 +26,8 @@ struct Input {
     int motion = 0, faster = 0;
     Commands manual{}; // valves, while the controller is off
     policy::Arm
-        sticks{}; // edge x, z and bucket in [-1, 1], while the controller follows the sticks
+        sticks{};    // edge x, z and bucket in [-1, 1], while the controller follows the sticks
+    double slew = 0; // slew valve, meanwhile
 };
 double seconds(uint64_t ns) {
     return double(ns) / 1e9;
@@ -52,6 +53,7 @@ void read_pad(Pad &pad, std::array<bool, 8> &previous, bool slew, Input &input) 
     input.faster = int(pressed(6)) - int(pressed(7));
     previous = keys;
     input.manual = pad.action(slew, false);
+    input.slew = slew ? -pad.axis(ABS_RX) : 0; // same direction as the left stick by hand
     // Right is away from the cabin, up is up; a full diagonal is still full speed.
     double x = pad.axis(ABS_X), z = -pad.axis(ABS_Y);
     const double size = std::max(std::hypot(x, z), 1.);
@@ -121,6 +123,7 @@ class Script {
             line_.clear();
         }
         input.manual = manual_;
+        input.slew = manual_[0];
         input.sticks = sticks_;
     }
 };
@@ -213,8 +216,8 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < 3; ++i)
             pids[i] = collection::Pid(robot.gains[i]);
         bool active = false, use_pid = false, pump = false, input_valid = true;
-        // The same sticks mean valves with the controller off, so they drive again only once
-        // centered.
+        // The sticks change meaning when the controller starts or stops, so they drive valves only
+        // once centered.
         bool released = true;
         const char *stopped = nullptr; // why the controller stopped in this tick
         std::array<bool, 8> previous{};
@@ -363,6 +366,7 @@ int main(int argc, char **argv) {
                               << std::flush;
                 else if (input.control) {
                     active = true;
+                    released = false;
                     step = 0;
                     summary = {};
                     for (auto &pid : pids)
@@ -420,9 +424,12 @@ int main(int argc, char **argv) {
                                 pids[i].compute(goal[i], arm[i], policy::tick_s * double(elapsed));
                 }
                 Commands manual{}, assist{}, command{};
-                if (active)
+                if (active) {
                     std::copy(valves.begin(), valves.end(), assist.begin() + 1);
-                else if (input_valid) {
+                    released = released || input.slew == 0;
+                    if (steering && released)
+                        manual[0] = command[0] = input.slew;
+                } else if (input_valid) {
                     released = released || !any(input.manual);
                     if (released)
                         manual = command = input.manual;

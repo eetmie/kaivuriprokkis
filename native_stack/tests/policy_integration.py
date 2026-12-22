@@ -172,8 +172,12 @@ def main():
         assert any(r["controller"] == "pid" and r["active"] == "1" for r in rows)
         assert any(r["control_source"] == "manual" and float(r["combined_cmd_lift"]) == .3 for r in rows)
 
-        with collector(args, root / "sticks", home) as (p, machine, seen):
-            send(p, "pump\nspeed 60\ncontrol\nsticks 1 0 0"); time.sleep(11)   # out to the end of the reach
+        with collector(args, root / "sticks", home, ["--enable-slew"]) as (p, machine, seen):
+            send(p, "pump\nmanual .4 0 0 0"); time.sleep(.2)
+            send(p, "speed 60\ncontrol\nsticks 1 0 0"); time.sleep(.3)   # on with slew held: it must stop
+            send(p, "manual 0 0 0 0"); time.sleep(.1)
+            send(p, "manual .3 0 0 0"); time.sleep(.3)
+            send(p, "manual 0 0 0 0"); time.sleep(10.5)   # out to the end of the reach
             stopped = list(machine.q)
             time.sleep(1)
             assert max(abs(a - b) for a, b in zip(stopped, machine.q)) < .01, "still moving at the edge of the range"
@@ -192,6 +196,8 @@ def main():
             values = [float(r[f"q_{joint}"]) for r in rows]
             assert limits[i][0] < min(values) and max(values) < limits[i][1], (joint, min(values), max(values))
         assert sum(r["reason"] == "Start pressed" for r in rows) == 1
+        slew = [{float(r["combined_cmd_rotate"]) for r in rows if r["active"] == active} for active in "01"]
+        assert slew == [{0, .4}, {0, .3}], f"slew commands with the controller off, on: {slew}"
         lift = {float(r["combined_cmd_lift"]) for r in rows if r["active"] == "0"}
         assert lift == {0, .2}, f"held stick drove the valve after the controller stopped: {lift}"
         assert max(map(error_mm, rows)) < 30 and sum(r["clamped"] == "1" for r in rows) > 50

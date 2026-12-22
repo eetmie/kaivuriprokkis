@@ -33,15 +33,22 @@ Rates are `run_robot.sh`'s, from the machine profile (`state_hz`, `camera_hz`, `
 | `/excavator/joint_angles` | `std_msgs/Float32MultiArray` | 100 Hz | contract `[slew, lift, tilt, scoop]` in [-1, 1]; not published while unhealthy |
 | `/excavator/feedback_healthy` | `std_msgs/Bool` | 100 Hz | no controller fault, IMUs healthy, FK valid, angles inside the profile bounds |
 | `/excavator/adapter_info` | `std_msgs/String` | 1 Hz | `interface_id`, `calibration_id` derived from `kaivuri.profile.json` as the shared stack does |
-| `/excavator/cameras/{cabin,arm}/image_raw` | `sensor_msgs/Image` mono8 | 30 Hz | IR; frames `cabin_camera`, `arm_camera`, which are optical frames (x right, y down, z forward) |
+| `/excavator/cameras/{cabin,arm}/image_raw` | `sensor_msgs/Image` mono8 | 30 Hz | IR; frames `cabin_ir_optical`, `arm_ir_optical` |
 | `/excavator/cameras/{cabin,arm}/camera_info` | `sensor_msgs/CameraInfo` | 30 Hz | of the IR image; C++ bridge only, cameras started with `--depth` |
-| `/excavator/cameras/{cabin,arm}/depth/{image_raw,camera_info}` | `Image` 16UC1 mm, `CameraInfo` | 5 Hz | cameras started with `--depth`; finer camera depth units are converted to mm |
+| `/excavator/cameras/{cabin,arm}/depth/{image_raw,camera_info}` | `Image` 16UC1 mm, `CameraInfo` | 5 Hz | cameras started with `--depth`; finer camera depth units are converted to mm; frames `cabin_camera`, `arm_camera` |
 | `/excavator/episode` | `std_msgs/String` JSON, latched | on the pad | A starts an episode of `--task` or ends it as a success, B ends it as a failure |
-| `/tf_static` | | | with `--calibration`: the depth frames of both cameras on `upper_carriage` / `tilt_boom` |
+| `/tf_static` | | | with `--calibration`: `cabin_camera` on `upper_carriage`, `arm_camera` on `tilt_boom`; for cameras started with `--depth`: `<name>_ir_optical` in `<name>_camera` |
 
 `applied_command` is `applied_action` of the controller status: the driver's row after the controller's own gates
 (slew is 0 without `--enable-slew`), before the valve curves and ramps. It fades to 0 while `decaying` and is 0 in every
 other state but `armed`. A dry controller reports it too. The pump is not in it.
+
+Camera frames are optical (x right, y down, z forward) and turned with the published pixels, so the arm's are 180° from
+its housing. The cabin's IR image and depth share the IR1 imager, so its two frames coincide. The arm's IR image is IR2,
+49.9 mm along -x of `arm_camera`. The offset is the camera's own `depth_to_ir_extrinsics` (`camN.depth.json`); without
+`--depth` there is none, and the IR images name a frame that TF does not have. With the arm's disparity shift of 25,
+depth taken to the IR image this way lands 25 columns too far right (0 in takes without the shift): neither
+`camera_info` nor TF holds that offset.
 
 ## Commands, height map and a policy (2026-11-16)
 

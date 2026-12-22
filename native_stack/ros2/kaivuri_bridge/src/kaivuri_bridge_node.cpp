@@ -6,7 +6,8 @@
 //   /joint_states, /excavator/joint_angles, /excavator/feedback_healthy, /excavator/adapter_info (1 Hz)
 //   /excavator/applied_command: the controller's valve demand, whoever drives it, signs as /excavator/command
 //   /excavator/cameras/<name>/{image_raw,camera_info} (IR mono8), .../depth/{image_raw,camera_info} (16UC1 mm)
-//   /tf world -> lower_carriage (measured chassis tilt), /tf_static camera frames (with calibration)
+//   /tf world -> lower_carriage (measured chassis tilt), /tf_static camera frames (<name>_camera, the depth image's,
+//   with calibration; <name>_ir_optical, the IR image's, with kaivuri-camera --depth)
 //   /excavator/episode with a gamepad: A starts an episode / ends it as a success, B ends it as a failure
 // commands: /excavator/command [slew, lift, tilt, scoop] in [-1, 1] -> native DRIVE on this one connection. The
 // controller is armed only from an all-zero command, a command older than 150 ms or invalid disarms, and pump
@@ -58,6 +59,13 @@ bool flag(const YAML::Node &s, const char *key) { return s[key] && !s[key].IsNul
 void set_transform(TransformStamped &m, const Eigen::Vector3d &t, double x, double y, double z, double w) {
     m.transform.translation.x = t.x(), m.transform.translation.y = t.y(), m.transform.translation.z = t.z();
     m.transform.rotation.x = x, m.transform.rotation.y = y, m.transform.rotation.z = z, m.transform.rotation.w = w;
+}
+
+void set_transform(TransformStamped &m, const Eigen::Vector3d &t, const Eigen::Matrix3d &R) {
+    Eigen::Quaterniond q(R);
+    if (q.w() < 0) // as the Python's matrix_quat: w >= 0
+        q.coeffs() *= -1;
+    set_transform(m, t, q.x(), q.y(), q.z(), q.w());
 }
 
 std_msgs::msg::Float32MultiArray axis_values(const std::array<double, 4> &v) {
@@ -132,6 +140,16 @@ CameraInfo camera_info(const YAML::Node &i, bool turned) {
     return m;
 }
 
+// The IR image's frame in the depth image's. kaivuri-camera's extrinsics are the SDK's: they map a point the other way
+// (p_ir = R p_depth + t) and are for unrotated pixels, while both frames here are turned with the published pixels.
+void set_ir_transform(TransformStamped &m, const YAML::Node &extrinsics, bool turned) {
+    const auto r = extrinsics["rotation_column_major"].as<std::array<double, 9>>();
+    const auto t = extrinsics["translation_m"].as<std::array<double, 3>>();
+    const Eigen::Matrix3d R = Eigen::Map<const Eigen::Matrix3d>(r.data()).transpose(); // Eigen is column-major too
+    const Eigen::DiagonalMatrix<double, 3> turn(turned ? -1 : 1, turned ? -1 : 1, 1);
+    set_transform(m, turn * (R * -Eigen::Vector3d(t.data())), Eigen::Matrix3d(turn * R * turn));
+}
+
 std::string first_joystick() {
     std::vector<std::string> found;
     std::error_code error;
@@ -173,13 +191,14 @@ class Bridge : public rclcpp::Node {
         pub_info_ = create_publisher<std_msgs::msg::String>("excavator/adapter_info", 10);
         pub_episode_ = create_publisher<std_msgs::msg::String>("excavator/episode",
                                                                rclcpp::QoS(10).transient_local());
+        std::vector<TransformStamped> frames_static;
         for (const auto &n : profile["cameras"]) {
             const auto name = n.as<std::string>(), topic = "excavator/cameras/" + name;
             const auto cam = profile["cameras_native"][name];
             const auto serial = cam["serial"].as<std::string>();
             const bool turned = cam["rotation_deg"] && cam["rotation_deg"].as<int>() == 180;
             auto &ir = ir_.emplace_back();
-            ir.frame = name + "_camera";
+            ir.frame = name + "_ir_optical";
             ir.pub = create_publisher<Image>(topic + "/image_raw", 2);
             const auto ir_path = frames / (serial + "-ir" + cam["ir_index"].as<std::string>() + ".frame");
             if (fs::exists(ir_path))
@@ -192,7 +211,7 @@ class Bridge : public rclcpp::Node {
             ir.info = camera_info(c["ir_intrinsics"], turned);
             ir.pub_info = create_publisher<CameraInfo>(topic + "/camera_info", 2);
             auto &d = depth_.emplace_back();
-            d.frame = ir.frame;
+            d.frame = name + "_camera";
             d.reader = std::make_unique<Reader>(path);
             // kaivuri-camera --rotate-180 turns depth as well as IR: turn the pixels only if the store differs.
             d.rotate = turned != (c["rotation_deg"] && c["rotation_deg"].as<int>() == 180);
@@ -201,6 +220,9 @@ class Bridge : public rclcpp::Node {
             d.z.resize(size_t(d.info.width) * d.info.height);
             d.pub = create_publisher<Image>(topic + "/depth/image_raw", 2);
             d.pub_info = create_publisher<CameraInfo>(topic + "/depth/camera_info", 2);
+            auto &m = frames_static.emplace_back();
+            m.header.stamp = now(), m.header.frame_id = d.frame, m.child_frame_id = ir.frame;
+            set_ir_transform(m, c["depth_to_ir_extrinsics"], turned);
         }
 
         const auto pad_path = gamepad == "auto" ? first_joystick() : gamepad == "none" ? "" : gamepad;
@@ -210,7 +232,11 @@ class Bridge : public rclcpp::Node {
         }
         chassis_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
         if (!calibration.empty())
-            publish_camera_frames(YAML::LoadFile(calibration), profile);
+            add_camera_frames(frames_static, YAML::LoadFile(calibration), profile);
+        if (!frames_static.empty()) {
+            static_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(*this);
+            static_->sendTransform(frames_static);
+        }
 
         // The control socket, the pad and the arming state belong to one group; IR and depth get their own. The node
         // holds its groups weakly: keep them.
@@ -234,13 +260,12 @@ class Bridge : public rclcpp::Node {
     }
 
   private:
-    void publish_camera_frames(const YAML::Node &cal, const YAML::Node &profile) {
+    void add_camera_frames(std::vector<TransformStamped> &msgs, const YAML::Node &cal, const YAML::Node &profile) {
         track_pivot_ = cal["track_pivot_m"] ? cal["track_pivot_m"].as<double>() : 0.;
         struct Mount {
             const char *name, *parent, *key;
             int link;
         };
-        std::vector<TransformStamped> msgs;
         for (const auto &[name, parent, key, link] :
              {Mount{"cabin", "upper_carriage", "cam2", 0}, Mount{"arm", "tilt_boom", "cam1", 2}}) {
             const auto c = cal["cameras"][key];
@@ -266,16 +291,11 @@ class Bridge : public rclcpp::Node {
             } else {
                 t += kCabinShift;
             }
-            Eigen::Quaterniond q(R);
-            if (q.w() < 0) // as the Python's matrix_quat: w >= 0
-                q.coeffs() *= -1;
             auto &m = msgs.emplace_back();
             m.header.stamp = now();
             m.header.frame_id = parent, m.child_frame_id = std::string(name) + "_camera";
-            set_transform(m, t, q.x(), q.y(), q.z(), q.w());
+            set_transform(m, t, R);
         }
-        static_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(*this);
-        static_->sendTransform(msgs);
     }
 
     bool active() const { return state_ == "arming" || state_ == "armed"; }

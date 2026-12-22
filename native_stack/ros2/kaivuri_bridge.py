@@ -14,7 +14,8 @@ Published (wall-clock stamps; frames from the shared URDF, sim-scratchpad ros2/u
   /excavator/adapter_info            {interface_id, calibration_id} from the profile, 1 Hz
   /excavator/cameras/<name>/image_raw  IR mono8 (the contract asks rgb8; tripling is left to clients)
   /excavator/cameras/<name>/depth/{image_raw,camera_info}  16UC1 mm, live cameras started with --depth
-  /tf_static                         camera depth frames, with --calibration (sand_height.py calibrate)
+  /tf_static                         <name>_camera, the depth image's frame, with --calibration (sand_height.py
+                                     calibrate); <name>_ir_optical, the IR image's, from camN.depth.json (--depth)
   /excavator/episode                 with a gamepad: A starts an episode of --task / ends it as a success,
                                      B ends it as a failure (latched JSON, the recorder's and policy's cue)
 
@@ -128,12 +129,21 @@ def camera_transforms(calibration, profile):
     return out
 
 
+def ir_transform(calibration, turned):
+    """(R, t) of the IR image's frame in the depth image's. The extrinsics are the SDK's: they map a point the other
+    way (p_ir = R p_depth + t) and are for unrotated pixels, while both frames here are turned with the pixels."""
+    e = calibration['depth_to_ir_extrinsics']
+    R, t = np.reshape(e['rotation_column_major'], (3, 3)), np.asarray(e['translation_m'])  # row-major: already R^T
+    turn = np.diag([-1., -1, 1]) if turned else np.eye(3)
+    return turn @ R @ turn, turn @ R @ -t
+
+
 class Live:
     def __init__(self, a, profile):
         from client import Client
         from frame_reader import FrameReader
         self.client = Client(a.socket)
-        self.readers, self.depths, self.sequence = {}, {}, {}
+        self.readers, self.depths, self.sequence, self.ir_frames = {}, {}, {}, {}
         for name, cam in profile['cameras_native'].items():
             path = Path(a.frames) / f'{cam["serial"]}-ir{cam["ir_index"]}.frame'
             if path.exists():
@@ -148,6 +158,7 @@ class Live:
                 rotate = turned != (c.get('rotation_deg', 0) == 180)
                 self.depths[name] = (FrameReader(path, a.library, i['width'] * i['height'] * 2, .5), rotate,
                                      c['depth_scale_m'] * 1e3, (i['fx'], i['fy'], ppx, ppy))
+                self.ir_frames[name] = ir_transform(c, turned)
 
     def status(self):
         return self.client.status()
@@ -186,9 +197,11 @@ class Replay:
         self.status_rows = [r['status'] for r in rows]
         self.times = np.array([s['host_monotonic_ns'] for s in self.status_rows], np.int64)
         self.frame_at = np.maximum.accumulate([r.get('frame_index', -1) for r in rows])  # newest frame by then
-        self.images = {}
+        self.images, self.ir_frames = {}, {}
         for name, key in CAMERA_KEYS.items():
-            info = json.loads((a.session / f'{key}.depth.json').read_text())['ir_intrinsics']
+            c = json.loads((a.session / f'{key}.depth.json').read_text())
+            self.ir_frames[name] = ir_transform(c, profile['cameras_native'][name].get('rotation_deg') == 180)
+            info = c['ir_intrinsics']
             path = episode / f'{key}.y8'
             if path.exists():
                 self.images[name] = np.memmap(path, np.uint8, 'r').reshape(-1, info['height'], info['width'])
@@ -251,12 +264,16 @@ class Bridge(Node):
         self.chassis = TransformBroadcaster(self)
         # Used only while the controller's FK does not tilt about the track end itself.
         self.track_pivot = json.loads(Path(a.calibration).read_text()).get('track_pivot_m', 0.) if a.calibration else 0.
+        static = [(f'{name}_camera', f'{name}_ir_optical', R, t) for name, (R, t) in source.ir_frames.items()]
         if a.calibration:
+            static += [(parent, f'{name}_camera', R, t)
+                       for name, parent, R, t in camera_transforms(a.calibration, profile)]
+        if static:
             self.static = StaticTransformBroadcaster(self)
             msgs = []
-            for name, parent, R, t in camera_transforms(a.calibration, profile):
+            for parent, child, R, t in static:
                 m = TransformStamped(); m.header.stamp = self.get_clock().now().to_msg()
-                m.header.frame_id, m.child_frame_id = parent, f'{name}_camera'
+                m.header.frame_id, m.child_frame_id = parent, child
                 m.transform.translation.x, m.transform.translation.y, m.transform.translation.z = map(float, t)
                 q = matrix_quat(R)
                 m.transform.rotation.x, m.transform.rotation.y, m.transform.rotation.z, m.transform.rotation.w = q
@@ -349,7 +366,8 @@ class Bridge(Node):
                 continue
             age, w, h, data = got
             m = Image(); m.header.stamp = (now - rclpy.duration.Duration(seconds=age)).to_msg()
-            m.header.frame_id = f'{name}_camera'; m.height, m.width, m.encoding, m.step, m.data = h, w, 'mono8', w, data
+            m.header.frame_id = f'{name}_ir_optical'; m.height, m.width = h, w
+            m.encoding, m.step, m.data = 'mono8', w, data
             pub.publish(m)
 
 

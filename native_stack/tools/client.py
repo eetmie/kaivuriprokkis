@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -61,6 +62,20 @@ class Client:
 
     def __exit__(self, *_):
         self.close()
+
+
+def stop_on_signals():
+    """SIGTERM ends a runner the way Ctrl+C does, so its cleanup stops the services it started (they run in
+    their own sessions). SIGINT is set too: a background job of a non-interactive shell starts with it ignored."""
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.default_int_handler)
+
+
+def check_pwm(status, live):
+    """Refuse a controller whose PWM mode is not the one asked for with --live."""
+    if status["live_pwm"] != live:
+        raise RuntimeError("the controller writes live PWM; add --live to drive the machine" if status["live_pwm"]
+                           else "--live, but the controller is dry; start it with --live-pwm")
 
 
 def start_control(a, processes, timeout=10):

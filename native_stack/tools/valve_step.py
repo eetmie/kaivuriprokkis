@@ -24,7 +24,7 @@ applied_action reads one tick late: the status is built before the tick writes t
 A or B, Ctrl+C, a lost pad, a controller fault, IMU trouble, missed ticks, another joint moving
 (--still-rad-s for 0.15 s), boom/arm within --limit-deg of a joint limit, or a positioning move that runs away
 or times out stops and disarms. Bucket end stops are allowed. Without --start-control, start
-kaivuri-control first; without --live it writes no PWM.
+kaivuri-control first. Without --live no PWM is written; a controller with live PWM is then refused.
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ class Tester:
                     print(f"Ready to step the {JOINTS[j]} valve: A starts.", flush=True)
                 else:
                     self.queue, self.profile = list(data[1]), [0.0] * round(self.a.rest_s / 0.01)   # quiet lead-in
-                    self.sweep = 1.0
+                    self.sweep, self.rest_signs = 1.0, {}
                     print(f"{JOINTS[j]}: {len(self.queue)} {data[0]} steps, "
                           f"{sum(map(len, self.queue)) / 100:.0f} s.", flush=True)
             if kind == "position":
@@ -139,9 +139,11 @@ class Tester:
                     self.plan.pop(0)
                     continue
                 self.profile = list(self.queue.pop(0))
-                # rest steps alternate; moving steps keep sweeping until the far end
+                # rest steps alternate per amplitude; moving steps keep sweeping until the far end
                 if data[0] == "rest":
-                    self.sign = self.direction(j, q[j], self.profile, -self.sign)
+                    amplitude = self.profile[0]
+                    self.sign = self.direction(j, q[j], self.profile, -self.rest_signs.get(amplitude, -1.0))
+                    self.rest_signs[amplitude] = self.sign
                 else:
                     self.sign = self.sweep = self.direction(j, q[j], self.profile, self.sweep)
             u[j] = self.sign * self.profile.pop(0)
@@ -167,6 +169,7 @@ def run(a, control=None, pad=None, bundle=None):
         st = control.status()
         if st["state"] != "disarmed" or round(st["control_hz"]) != 100:
             raise Stop(f"controller must be disarmed at 100 Hz, is {st['state']} at {st['control_hz']} Hz")
+        client.check_pwm(st, a.live)
         print(f"Controller: {'LIVE PWM' if st['live_pwm'] else 'dry, no PWM'}. Joints {', '.join(a.joints)}; "
               + ("A arms; A at each joint starts it; B stops." if pad else "Starting."), flush=True)
         phase, last_tick, tick0, tester, u = "wait", None, None, None, np.zeros(3)
@@ -369,6 +372,7 @@ def main():
                      "rest 0.5..5 s; base 0.3..2 s; moving step (0, 0.4]; moving from + step <= 0.8")
     if a.out and Path(a.out).exists():   # refuse now: the run is only written at its end
         parser.error(f"--out {a.out} already exists")
+    client.stop_on_signals()
     raise SystemExit(0 if run(a)["outcome"] in ("finished", "stopped by the operator") else 1)
 
 

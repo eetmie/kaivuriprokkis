@@ -71,7 +71,7 @@ class Sticks:
 
 def args(**changes):
     values = dict(bundle=str(BUNDLE), mode="circle", radius_mm=50, speed_mm_s=20, direction="ccw", cycles=1,
-                  pitch_rate=0.2, max_error_mm=20, gamepad="none", out=None, socket=None, start_control=False, no_limits=False,
+                  pitch_rate=0.2, max_error_mm=20, gamepad="none", out=None, socket=None, start_control=False, live=False, no_limits=False,
                   pid_gains=str(NATIVE / "config/pid_tuned.yaml"))
     return SimpleNamespace(**{**values, **changes})
 
@@ -164,6 +164,11 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("a controller that exits is an error")
     except RuntimeError as error:
         assert "did not start" in str(error)
+for live, controller_live, message in ((False, True, "add --live"), (True, False, "controller is dry")):
+    plant = Plant(bundle)
+    status = plant.status
+    plant.status = lambda: {**status(), "live_pwm": controller_live}
+    assert message in ppo_live.run(args(live=live), control=plant)["outcome"]
 print("ppo_live ok")
 
 # Released sticks pull the target onto the measured pose; held sticks still move it.

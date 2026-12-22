@@ -139,6 +139,8 @@ fills cells the cabin did not see, as before).
 Frames: `world` is the native level base (ground origin on the slew axis, z up). The bridge publishes
 `world -> lower_carriage` from the controller's measured chassis tilt, about the track end as `mapper.py` does
 (`tests/ros_bridge_chassis_test.py`), so the robot's URDF drops its fixed world joint.
+`tests/ros_bridge_topics_test.py` runs both bridges against a fake controller and fake cameras: `applied_command`, the
+image frames and their static transform.
 
 Checked on pikkumasi2tb against the native logger on the same live frames (robot static, hydraulics unpowered):
 self-filtered points per camera within 0.3 mm (cabin) and 0.2 mm (arm) p50; surround 1.0 mm p50, 5 mm p90 (the

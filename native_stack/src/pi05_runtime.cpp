@@ -133,7 +133,10 @@ struct Buffer {
             bytes *= n;
         }
         ck(cudaMalloc(&ptr, bytes), "cudaMalloc buffer");
+        // cudaMemset returns before the clear has run, and uploads go through a non-blocking
+        // stream that does not wait for it: a late clear wiped the table just uploaded.
         ck(cudaMemset(ptr, 0, bytes), "initialize buffer");
+        ck(cudaStreamSynchronize(nullptr), "initialize buffer");
     }
     ~Buffer() {
         if (host)

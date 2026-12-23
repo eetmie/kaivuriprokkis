@@ -120,6 +120,13 @@ def level_rotation(n):
     return np.eye(3) if s < 1e-12 else rotvec_matrix(v / s * math.asin(min(s, 1.)))
 
 
+def depth_ppx(c):
+    """Principal point column of the depth image, of a camera depth JSON, for unrotated pixels.
+    With a disparity shift the camera stores each depth value that many columns to the left, and its intrinsics do not
+    say so: measured against depth edges in the IR image, the same 24-25 columns from 0.1 to 0.9 m."""
+    return c['depth_intrinsics']['ppx'] - c.get('disparity_shift', 0)
+
+
 class Rays:
     """Per stored pixel ray in SDK camera coordinates (stored pixels may be turned 180 degrees).
     From a recorded session's camN.depth.json (session, key) or any camera depth JSON (path)."""
@@ -131,7 +138,7 @@ class Rays:
         if c.get('rotation_deg', 0) == 180:
             u, v = self.w - 1 - u, self.h - 1 - v
         self.u, self.v = u, v  # sensor pixel of each stored pixel
-        self.x, self.y = (u - i['ppx']) / i['fx'], (v - i['ppy']) / i['fy']
+        self.x, self.y = (u - depth_ppx(c)) / i['fx'], (v - i['ppy']) / i['fy']
         self.k = None
 
     def set_correction(self, correction):

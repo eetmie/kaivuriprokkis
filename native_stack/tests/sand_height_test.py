@@ -16,6 +16,12 @@ with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / 'cam.depth.json'
     path.write_text(json.dumps({'depth_scale_m': .0001, 'depth_intrinsics': i}))
     rays = sh.Rays(path)
+    for turned in (0, 180):  # stored pixel (400, 240) with a disparity shift shows what lies 25 columns to its right
+        path.write_text(json.dumps({'depth_scale_m': .0001, 'depth_intrinsics': i, 'rotation_deg': turned}))
+        plain = sh.Rays(path)
+        path.write_text(json.dumps({'depth_scale_m': .0001, 'depth_intrinsics': i, 'rotation_deg': turned,
+                                    'disparity_shift': 25}))
+        assert np.allclose(sh.Rays(path).x[240, 400], plain.x[240, 375 if turned else 425])
 true_k = sh.depth_basis(rays.u, rays.v, rays.w, rays.h, 2) @ [-.03, 0, .2, 0, 0, .25]  # a dome, 1/m
 rng = np.random.default_rng(0); frames = []
 for _ in range(40):  # tilted planes 0.25-0.6 m away

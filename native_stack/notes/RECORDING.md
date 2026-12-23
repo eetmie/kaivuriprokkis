@@ -60,7 +60,8 @@ overlay. `cam1` records IR2, so its depth is offset by the 50 mm stereo baseline
 `camN.depth.json` holds depth and IR intrinsics, `depth_to_ir_extrinsics`
 (translation `[-0.0499, 0, 0]` m for cam1) and `depth_scale_m` (0.001). These are SDK values for
 unrotated pixels, and `rotation_deg` says when stored pixels (IR and depth alike)
-are rotated 180°.
+are rotated 180°. A `disparity_shift` moves the depth image that many columns to the left on the sensor, which the
+SDK values leave out: read the principal point with `sand_height.depth_ppx`.
 
 ## Build and dry validation on the Jetson
 

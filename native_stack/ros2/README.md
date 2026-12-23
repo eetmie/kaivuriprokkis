@@ -46,9 +46,8 @@ other state but `armed`. A dry controller reports it too. The pump is not in it.
 Camera frames are optical (x right, y down, z forward) and turned with the published pixels, so the arm's are 180° from
 its housing. The cabin's IR image and depth share the IR1 imager, so its two frames coincide. The arm's IR image is IR2,
 49.9 mm along -x of `arm_camera`. The offset is the camera's own `depth_to_ir_extrinsics` (`camN.depth.json`); without
-`--depth` there is none, and the IR images name a frame that TF does not have. With the arm's disparity shift of 25,
-depth taken to the IR image this way lands 25 columns too far right (0 in takes without the shift): neither
-`camera_info` nor TF holds that offset.
+`--depth` there is none, and the IR images name a frame that TF does not have. A disparity shift (the arm's is 25)
+moves the depth image that many columns, which the SDK's intrinsics leave out: `depth/camera_info` has it.
 
 ## Commands, height map and a policy (2026-11-16)
 

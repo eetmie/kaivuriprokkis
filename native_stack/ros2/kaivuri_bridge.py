@@ -153,7 +153,8 @@ class Live:
                 c = json.loads(path.with_suffix('.json').read_text())
                 i, turned = c['depth_intrinsics'], cam.get('rotation_deg') == 180
                 # The camera frame is turned with the published pixels (camera_transforms), so is the principal point.
-                ppx, ppy = (i['width'] - 1 - i['ppx'], i['height'] - 1 - i['ppy']) if turned else (i['ppx'], i['ppy'])
+                ppx, ppy = i['ppx'] - c.get('disparity_shift', 0), i['ppy']  # as sand_height.depth_ppx
+                ppx, ppy = (i['width'] - 1 - ppx, i['height'] - 1 - ppy) if turned else (ppx, ppy)
                 # kaivuri-camera --rotate-180 turns depth as well as IR: turn the pixels only if the store differs.
                 rotate = turned != (c.get('rotation_deg', 0) == 180)
                 self.depths[name] = (FrameReader(path, a.library, i['width'] * i['height'] * 2, .5), rotate,

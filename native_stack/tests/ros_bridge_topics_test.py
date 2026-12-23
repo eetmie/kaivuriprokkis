@@ -39,12 +39,12 @@ W, H = 640, 480
 APPLIED = [.2, .3, .4, .5, .6]  # lift, tilt, scoop, tracks; the slew value counts the replies
 
 
-def calibration(serial, depth, ir, rotation, translation):
+def calibration(serial, depth, ir, rotation, translation, shift=0):
     """kaivuri-camera's <serial>-depth.json."""
     def intrinsics(fx, fy, ppx, ppy):
         return dict(width=W, height=H, fx=fx, fy=fy, ppx=ppx, ppy=ppy, model='Brown Conrady', coeffs=[0] * 5)
     turned = {c['serial']: c.get('rotation_deg', 0) for c in CAMERAS.values()}[serial]
-    return dict(synthetic=False, serial=serial, depth_scale_m=1e-4, rotation_deg=turned,
+    return dict(synthetic=False, serial=serial, depth_scale_m=1e-4, rotation_deg=turned, disparity_shift=shift,
                 depth_intrinsics=intrinsics(*depth), ir_intrinsics=intrinsics(*ir),
                 depth_to_ir_extrinsics=dict(rotation_column_major=rotation, translation_m=translation))
 
@@ -54,9 +54,9 @@ ARM_K, CABIN_K = (386.54718, 386.54718, 324.112732, 239.643127), (384.375977, 38
 EYE, Q = np.eye(3), np.linalg.qr([[1, .02, -.03], [-.01, 1, .04], [.05, -.02, 1]])[0]
 SMALL = (Q * np.sign(np.diag(Q))).ravel('F').tolist()  # a rotation of a few degrees, column-major
 # The robot's two cameras, and two made up so that every number matters.
-RECORDED = {'arm': calibration(ARM, ARM_K, ARM_K, EYE.ravel().tolist(), [-.0498959497, 0, 0]),
+RECORDED = {'arm': calibration(ARM, ARM_K, ARM_K, EYE.ravel().tolist(), [-.0498959497, 0, 0], 25),
             'cabin': calibration(CABIN, CABIN_K, CABIN_K, EYE.ravel().tolist(), [0, 0, 0])}
-GENERAL = {'arm': calibration(ARM, ARM_K, (380., 381., 318., 244.), SMALL, [-.05, .004, -.007]),
+GENERAL = {'arm': calibration(ARM, ARM_K, (380., 381., 318., 244.), SMALL, [-.05, .004, -.007], 13),
            'cabin': calibration(CABIN, CABIN_K, (390., 391., 322., 233.), SMALL, [-.05, .004, -.007])}
 
 
@@ -202,6 +202,11 @@ def matrix(i, turned):
     return np.array([[i['fx'], 0, ppx], [0, i['fy'], ppy], [0, 0, 1]])
 
 
+def depth_matrix(c, turned):
+    """The SDK's calibration, for pixels that the disparity shift moved to the left on the sensor."""
+    return matrix({**c['depth_intrinsics'], 'ppx': c['depth_intrinsics']['ppx'] - c['disparity_shift']}, turned)
+
+
 def pixels(K, p):
     uv = p @ K.T
     return uv[:, :2] / uv[:, 2:]
@@ -217,7 +222,7 @@ def check_projection(transform, c, turned, K_depth, K_ir):
     ros = pixels(K_ir, (p - t) @ R)
     raw = np.c_[W - 1 - uv[:, 0], H - 1 - uv[:, 1], uv[:, 2]] if turned else uv
     e = c['depth_to_ir_extrinsics']
-    q = raw @ np.linalg.inv(matrix(c['depth_intrinsics'], False)).T * z  # rs2_deproject_pixel_to_point
+    q = raw @ np.linalg.inv(depth_matrix(c, False)).T * z  # rs2_deproject_pixel_to_point
     r = e['rotation_column_major']
     q = np.array([[sum(r[k + 3 * j] * a[j] for j in range(3)) + e['translation_m'][k] for k in range(3)] for a in q])
     sdk = pixels(matrix(c['ir_intrinsics'], False), q)

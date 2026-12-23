@@ -15,6 +15,7 @@ import socket
 import time
 
 from native_sessions import recording_paths
+from sand_height import depth_ppx
 
 
 def wait_episode(session, index, live):
@@ -231,6 +232,7 @@ def main():
         di, ii, e = c['depth_intrinsics'], c['ir_intrinsics'], c['depth_to_ir_extrinsics']
         w, h, step = di['width'], di['height'], args.cloud_stride
         v, u = np.mgrid[0:h:step, 0:w:step]
+        di = {**di, 'ppx': depth_ppx(c)}
         rays = np.stack([(u - di['ppx']) / di['fx'], (v - di['ppy']) / di['fy']], -1).astype(np.float32)
         geometry[key] = dict(rays=rays, step=step, ii=ii, turned=turned, scale=c['depth_scale_m'],
                              R=np.asarray(e['rotation_column_major'], np.float32).reshape(3, 3).T,

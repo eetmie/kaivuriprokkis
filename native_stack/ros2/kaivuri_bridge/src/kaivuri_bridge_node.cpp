@@ -127,10 +127,11 @@ struct DepthCamera {
 };
 
 // kaivuri-camera's intrinsics (SDK values of rectified, unrotated pixels) for the published pixels: turned with them.
-CameraInfo camera_info(const YAML::Node &i, bool turned) {
+// shift: the depth image's disparity shift, which moves its pixels that far to the left (sand_height.depth_ppx).
+CameraInfo camera_info(const YAML::Node &i, bool turned, int shift = 0) {
     const uint32_t w = i["width"].as<uint32_t>(), h = i["height"].as<uint32_t>();
     const double fx = i["fx"].as<double>(), fy = i["fy"].as<double>();
-    const double ppx = turned ? w - 1 - i["ppx"].as<double>() : i["ppx"].as<double>();
+    const double raw = i["ppx"].as<double>() - shift, ppx = turned ? w - 1 - raw : raw;
     const double ppy = turned ? h - 1 - i["ppy"].as<double>() : i["ppy"].as<double>();
     CameraInfo m;
     m.width = w, m.height = h, m.distortion_model = "plumb_bob", m.d.assign(5, 0.);
@@ -216,7 +217,8 @@ class Bridge : public rclcpp::Node {
             // kaivuri-camera --rotate-180 turns depth as well as IR: turn the pixels only if the store differs.
             d.rotate = turned != (c["rotation_deg"] && c["rotation_deg"].as<int>() == 180);
             d.mm = c["depth_scale_m"].as<double>() * 1e3;
-            d.info = camera_info(c["depth_intrinsics"], turned);
+            d.info = camera_info(c["depth_intrinsics"], turned,
+                                 c["disparity_shift"] ? c["disparity_shift"].as<int>() : 0);
             d.z.resize(size_t(d.info.width) * d.info.height);
             d.pub = create_publisher<Image>(topic + "/depth/image_raw", 2);
             d.pub_info = create_publisher<CameraInfo>(topic + "/depth/camera_info", 2);

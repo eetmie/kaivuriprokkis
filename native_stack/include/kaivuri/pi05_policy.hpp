@@ -57,6 +57,9 @@ struct Contract {
 };
 // Reads bundle.json fields and the bundle's norm_stats.json (OpenPI layout).
 Contract load_contract(const YAML::Node &bundle, const YAML::Node &norm_stats);
+// Prefix tokens of the two cameras together. Per camera image_tokens, 256 without it; a bundle
+// that drops the letterbox rows of a 4:3 picture says 192 and image_token_rows [2, 14].
+int image_prefix_tokens(const YAML::Node &bundle);
 
 struct RobotState {
     std::vector<float> degrees; // float32 like the exporter's np.rad2deg(float32)

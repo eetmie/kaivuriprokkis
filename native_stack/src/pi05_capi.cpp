@@ -55,7 +55,8 @@ void *kvr_pi05_open(const char *bundle, const char *cache, const char *fixtures,
         require(h->model->policy_name() == "pi05_openpi_state",
                 "the live runner takes fine-tuned pi05_openpi_state bundles");
         h->contract = kp::load_contract(h->model->bundle_info(), kp::bundle_norm_stats(bundle));
-        require(h->contract.prompt.longest(h->contract.state_dim) + 512 <=
+        require(h->contract.prompt.longest(h->contract.state_dim) +
+                        kp::image_prefix_tokens(h->model->bundle_info()) <=
                     size_t(h->model->prefix_size()),
                 "longest state prompt exceeds the compact prefix");
         kp::ParityGate gate{.9998, .01, false};

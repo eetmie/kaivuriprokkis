@@ -281,6 +281,16 @@ static void prompt_tests() {
     auto small = YAML::Load(bundle_yaml);
     small["prompt_capacity"] = 30;
     expect_throw([&] { load_contract(small, YAML::Load(norm_yaml)); }, "prompt capacity");
+    expect(image_prefix_tokens(YAML::Load(bundle_yaml)) == 512, "two full cameras by default");
+    auto cropped = YAML::Load(bundle_yaml);
+    cropped["image_tokens"] = 192, cropped["image_token_rows"] = YAML::Load("[2, 14]");
+    cropped["prefix_tokens"] = 2 * 192 + 31;
+    expect(image_prefix_tokens(cropped) == 384, "letterbox rows dropped");
+    load_contract(cropped, YAML::Load(norm_yaml));
+    cropped["prefix_tokens"] = 2 * 192 + 30;
+    expect_throw([&] { load_contract(cropped, YAML::Load(norm_yaml)); }, "cropped prefix size");
+    cropped["image_token_rows"] = YAML::Load("[2, 15]");
+    expect_throw([&] { image_prefix_tokens(cropped); }, "rows and tokens disagree");
     auto order = YAML::Load(bundle_yaml);
     order["kaivuri"]["action"]["names"][0] = "lift";
     expect_throw([&] { load_contract(order, YAML::Load(norm_yaml)); }, "action order");

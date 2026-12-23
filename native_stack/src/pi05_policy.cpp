@@ -169,6 +169,15 @@ std::vector<int64_t> Contract::tokens(const std::string &task,
                                       const std::vector<float> &state) const {
     return prompt.compose(task, bins(state));
 }
+int image_prefix_tokens(const YAML::Node &bundle) {
+    const int per_camera = bundle["image_tokens"] ? bundle["image_tokens"].as<int>() : 256;
+    if (const auto rows = bundle["image_token_rows"])
+        require(rows.size() == 2 && rows[0].as<int>() >= 0 && rows[1].as<int>() <= 16 &&
+                    (rows[1].as<int>() - rows[0].as<int>()) * 16 == per_camera,
+                "image_token_rows does not match image_tokens");
+    require(per_camera > 0 && per_camera <= 256, "image_tokens outside 1..256");
+    return 2 * per_camera;
+}
 Contract load_contract(const YAML::Node &b, const YAML::Node &norm) {
     require(b["policy"].as<std::string>() == "pi05_openpi_state", "not a pi05_openpi_state bundle");
     Contract c;
@@ -215,7 +224,7 @@ Contract load_contract(const YAML::Node &b, const YAML::Node &norm) {
     c.actions = quantiles(stats["actions"], c.robot_dim, "actions");
     size_t longest = c.prompt.longest(c.state_dim);
     require(longest <= b["prompt_capacity"].as<size_t>() &&
-                longest + 512 <= b["prefix_tokens"].as<size_t>(),
+                longest + image_prefix_tokens(b) <= b["prefix_tokens"].as<size_t>(),
             "longest state prompt exceeds the bundle's prompt capacity");
     return c;
 }

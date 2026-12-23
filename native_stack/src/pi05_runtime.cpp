@@ -202,8 +202,9 @@ class Runtime::Impl {
     std::vector<std::pair<Buffer *, Buffer *>> kv;
     std::map<std::string, std::string> kinds; // component label -> template kind
     int vision_layers = 0, language_layers = 0, action_layers = 0, horizon, width, steps,
-        prefix_tokens, valid_tokens = -1;
+        prefix_tokens, image_tokens, valid_tokens = -1; // image_tokens: both cameras together
     int style_sites;
+    std::array<int, 2> kept_rows{0, 224}; // picture rows whose patches the bundle keeps
     size_t style_row_bytes = 0, prompt_bytes = 0;
     std::vector<int64_t> current_tokens;
     bool graph_enabled, capturing = false, primed = false, native = false;
@@ -475,6 +476,9 @@ class Runtime::Impl {
         width = info["action_dim"].as<int>();
         steps = info["num_steps"].as<int>();
         prefix_tokens = info["prefix_tokens"].as<int>();
+        image_tokens = image_prefix_tokens(info);
+        if (const auto rows = info["image_token_rows"])
+            kept_rows = {rows[0].as<int>() * 14, rows[1].as<int>() * 14};
         std::set<std::string> needed;
         for (auto component : info["components"]) {
             auto label = component["label"].as<std::string>(),
@@ -490,7 +494,7 @@ class Runtime::Impl {
             require(kind == "language" || (kind == "language_kv" && i == language_layers - 1),
                     "language layers must be language_00.. with an optional K/V-only last layer");
         }
-        require(info["valid_cameras"].as<int>() == 2 && prefix_tokens >= 512 && vision_layers > 0 &&
+        require(info["valid_cameras"].as<int>() == 2 && prefix_tokens > image_tokens && vision_layers > 0 &&
                     action_layers == language_layers && steps > 0 && horizon > 0 && width > 0,
                 "unsupported bundle dimensions");
         std::map<std::string, std::vector<char>> plans;
@@ -663,10 +667,10 @@ class Runtime::Impl {
                     prefix[0]->type == prefix_type && features->type == prefix_type,
                 "image/prefix types do not match the bundle's language_residual");
         // Prompt rows only; the zero tail stays zero. Copied into the prefix before every pass.
-        rows = make({1, prefix_tokens - 512, prefix[0]->shape.back()}, prefix_type);
+        rows = make({1, prefix_tokens - image_tokens, prefix[0]->shape.back()}, prefix_type);
         prompt_bytes = rows->bytes;
         require(2 * features->bytes + rows->bytes == prefix[0]->bytes,
-                "prefix is not two 256-token cameras plus the prompt capacity");
+                "prefix is not two cameras of image_tokens plus the prompt capacity");
         p_mask = for_tensor("language_00", "mask");
         p_cos = for_tensor("language_00", "cos");
         p_sin = for_tensor("language_00", "sin");
@@ -741,16 +745,16 @@ class Runtime::Impl {
     void set_prompt(const std::vector<int64_t> &tokens) {
         if (tokens == current_tokens)
             return;
-        require(!tokens.empty() && 512 + tokens.size() <= size_t(prefix_tokens),
+        require(!tokens.empty() && image_tokens + tokens.size() <= size_t(prefix_tokens),
                 "prompt exceeds compact prefix; re-export without truncation");
         require(embedding.shape.size() == 2 && embedding.shape[1] == prefix[0]->shape.back() &&
                     embedding.dtype == "<f2",
                 "embedding contract");
         for (auto token : tokens)
             require(token >= 0 && token < embedding.shape[0], "token outside embedding");
-        const int hidden = embedding.shape[1], valid = 512 + tokens.size();
+        const int hidden = embedding.shape[1], valid = image_tokens + tokens.size();
         const float scale = std::sqrt(float(hidden));
-        const size_t count = size_t(prefix_tokens - 512) * hidden;
+        const size_t count = size_t(prefix_tokens - image_tokens) * hidden;
         // Scaled embedding rows rounded to FP16 as the export does; the tail stays zero.
         auto fill = [&](auto *prompt) {
             for (size_t k = tokens.size() * hidden; k < count; ++k)
@@ -842,6 +846,21 @@ class Runtime::Impl {
                 tokens.push_back(ids[i].as<int64_t>());
         return tokens;
     }
+    // The stem drops the patch rows outside image_token_rows: they may only hold letterbox padding.
+    void check_dropped_rows(const void *image) const {
+        const auto pixels = static_cast<const uint16_t *>(image);
+        constexpr uint16_t padding = 0xBC00; // FP16 -1
+        for (int c = 0; c < 3; ++c)
+            for (int y = 0; y < 224; ++y) {
+                if (y == kept_rows[0])
+                    y = kept_rows[1];
+                if (y == 224)
+                    break;
+                const auto row = pixels + (size_t(c) * 224 + y) * 224;
+                require(std::all_of(row, row + 224, [](uint16_t v) { return v == padding; }),
+                        "camera picture reaches into rows this bundle drops (it needs 4:3 frames)");
+            }
+    }
     int noise_count() const { return horizon * width; }
     int action_horizon() const { return horizon; }
     int action_dim() const { return width; }
@@ -865,6 +884,8 @@ class Runtime::Impl {
                 require(std::isfinite(prefix[i]), "non-finite RTC prefix");
         }
         uint64_t start = monotonic_ns();
+        check_dropped_rows(image0);
+        check_dropped_rows(image1);
         upload(images[0], image0, images[0]->bytes);
         upload(images[1], image1, images[1]->bytes);
         const int n = noise_count();

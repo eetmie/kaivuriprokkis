@@ -217,7 +217,8 @@ int main(int argc, char **argv) {
         if (model.policy_name() == "pi05_openpi_state") {
             contract = std::make_unique<kp::Contract>(
                 kp::load_contract(model.bundle_info(), kp::bundle_norm_stats(bundle)));
-            require(contract->prompt.longest(contract->state_dim) + 512 <=
+            require(contract->prompt.longest(contract->state_dim) +
+                            kp::image_prefix_tokens(model.bundle_info()) <=
                         size_t(model.prefix_size()),
                     "longest state prompt exceeds the compact prefix");
         }

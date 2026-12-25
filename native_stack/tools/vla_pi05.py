@@ -31,10 +31,21 @@ _c = ctypes
 _ERR = 4096
 
 
+def quiet(commands: np.ndarray, band: float) -> np.ndarray:
+    """Commands under `band` as an exact zero, unchanged from twice that on and a straight line in between. The model
+    hardly ever answers exactly 0, and the PWM layer drives a valve or the slew motor to the edge of its dead band for
+    anything else, which keeps a turning slew turning. ACT bundles have the same inside their ONNX graph."""
+    if not band:
+        return commands
+    size = np.abs(commands)
+    return np.where(size < 2 * band, np.sign(commands) * np.maximum(2 * (size - band), 0), commands)
+
+
 class Model:
     name = "pi0.5"
     rtc, rtc_max = None, 0
     history, lag_s = None, 0.0
+    zero_band = 0.0
 
     def __init__(self, bundle: Path, cache: Path, fixtures: Path | None, build: Path,
                  min_cosine: float | None = None, max_abs: float | None = None):
@@ -76,6 +87,9 @@ class Model:
         if len(names) != self.info["robot_dim"]:
             raise ValueError(f"kaivuri.action.names {names} vs robot_dim {self.info['robot_dim']}")
         self.action_cols = [JOINTS[n] for n in names]
+        self.zero_band = float(k["action"].get("zero_band", 0.0))
+        if not 0 <= self.zero_band < 0.5:
+            raise ValueError(f"kaivuri.action.zero_band {self.zero_band} outside [0, 0.5)")
         self.task = self._tasks[0]
         self.task_tokens = 0
         if self.info.get("row_time"):
@@ -158,6 +172,12 @@ class Model:
                     or not np.isfinite(p[:rows]).all():
                 raise ValueError(f"bad RTC prefix {None if p is None else p.shape} for d = {rows}")
             prefix = np.ascontiguousarray(p[:rows])
+            if np.abs(prefix - self.model_actions(np.zeros((1, prefix.shape[1])))).max() < 1e-4:
+                # The running plan stands still. Committed zeros make the model plan more zeros, so a stop would keep
+                # itself going (2026-12-25: 6 of 8 simulated drives); without them it plans from the pictures alone.
+                # Nothing is moving, so the new plan needs no smooth joint.
+                rows, prefix = 0, None
+                timings["standstill"] = 1
         f0, f1 = (np.ascontiguousarray(f, np.uint8) for f in frames_y8)
         if f0.shape != f1.shape or f0.ndim != 2:
             raise ValueError("two Y8 frames of one size required")
@@ -183,7 +203,7 @@ class Model:
         clamped = int((np.abs(robot) > 1.0).sum())
         if clamped:
             timings["clamped"] = clamped
-        return np.clip(robot, -1.0, 1.0).astype(np.float32), deg
+        return quiet(np.clip(robot, -1.0, 1.0), self.zero_band).astype(np.float32), deg
 
     def keep_warm(self, frames_y8, capture_ns) -> None:
         pass

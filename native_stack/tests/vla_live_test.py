@@ -393,6 +393,12 @@ raises(lambda: m.set_prompt("dig a hole"), "exported tasks")
 assert m.set_prompt("rock") == 31 and m.task == "rock"
 assert m.lib.prefixes[-1] == (0, None)                             # RTC off: no rows, NULL prefix
 
+# kaivuri.action.zero_band: tiny commands become an exact 0, larger ones stay, no jump in between.
+z = pi05([[0.019, -0.03, 0.04, -0.6], [-0.02, 0.0, 0.5, 1.4], [0, 0, 0, 0]])
+assert np.allclose(z.step(y8, status, pnoise, {})[0][0], [0.019, -0.03, 0.04, -0.6])   # bundle without it: unchanged
+z.zero_band = 0.02
+assert np.allclose(z.step(y8, status, pnoise, {})[0][:2], [[0, -0.02, 0.04, -0.6], [0, 0, 0.5, 1.0]])
+
 # ── pi0.5 Mode C: units across the prefix, limits, what reaches the runtime ──
 
 # model_actions is the exact inverse of the runtime's unnormalize, beyond the quantiles too
@@ -410,6 +416,12 @@ r.rtc, r.rtc_max = {"row_time": True, "max_prefix": 20}, 20
 pre = np.arange(24, dtype=np.float32).reshape(6, 4) / 10
 r.step(y8, status, pnoise, {}, rtc_delay=5, rtc_prefix=pre)       # a longer prefix is cut to d rows
 assert r.lib.prefixes[-1][0] == 5 and np.array_equal(r.lib.prefixes[-1][1], pre[:5])
+rest, t = r.model_actions(np.zeros((6, 4))), {}                       # a standstill is not shown to the model
+r.step(y8, status, pnoise, t, rtc_delay=5, rtc_prefix=rest)
+assert r.lib.prefixes[-1] == (0, None) and t["standstill"] == 1
+rest[4, 3] += 0.05                                                 # one row that moves: shown as usual
+r.step(y8, status, pnoise, {}, rtc_delay=5, rtc_prefix=rest)
+assert r.lib.prefixes[-1][0] == 5
 r.step(y8, status, pnoise, {}, rtc_delay=20, rtc_prefix=np.zeros((20, 4)))
 r.step(y8, status, pnoise, {}, rtc_delay=0, rtc_prefix=pre)       # d = 0: the prefix is ignored
 assert r.lib.prefixes[-2][0] == 20 and r.lib.prefixes[-1] == (0, None)
